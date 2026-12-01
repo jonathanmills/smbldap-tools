@@ -10,9 +10,14 @@ import ssl
 
 from ldap3 import (ALL, AUTO_BIND_NO_TLS, AUTO_BIND_TLS_BEFORE_BIND, BASE, LEVEL,
                    SUBTREE, Connection, Server, Tls)
+from ldap3.core.exceptions import LDAPException
 
 from .config import Config
 from .config.secrets import SecretStr
+
+#: Base class of every error the LDAP backend raises; callers catch this
+#: instead of importing the backend library themselves.
+LdapError = LDAPException
 
 _VERIFY_MAP = {
     "none": ssl.CERT_NONE,

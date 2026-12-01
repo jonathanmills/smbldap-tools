@@ -28,10 +28,12 @@ def load_config(env: dict | None = None, paths: ConfigPaths | None = None) -> Co
     env = os.environ if env is None else env
     paths = paths or resolve_paths(env)
     if not paths.main_conf.is_file():
+        if paths.main_conf in paths.searched:
+            where = "searched: " + ", ".join(str(p) for p in paths.searched)
+        else:
+            where = f"no such file: {paths.main_conf}"
         raise ConfigError(
-            "configuration file not found; searched: "
-            + ", ".join(str(p) for p in paths.searched)
-            + f" (set SMBLDAP_CONF to override)"
+            f"configuration file not found; {where} (set SMBLDAP_CONF to override)"
         )
     values = SmbldapConfig.from_dict(parse_file(paths.main_conf))
     bind = load_bind_credentials(paths, env)

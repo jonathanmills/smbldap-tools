@@ -58,15 +58,15 @@ Only the parser is new code.
             secrets.py      # bind credentials, redaction, 0600 warning  (DONE, tested)
             __init__.py     # load_config() public API  (DONE, tested)
         ldap_client.py      # ldap3 wrapper: master/slave conns, STARTTLS/ldaps, scope  (mock-tested, untested vs server)
-        samba.py            # NT/LM hashes, SID/RID math  (TO WRITE — code below)
+        samba.py            # NT/LM hashes (pure-Python MD4 fallback), SID/RID math  (DONE, tested)
         cli/
-            __init__.py     # argparse tree + main()  (TO WRITE)
-            shims.py        # legacy-name entry points  (TO WRITE)
+            __init__.py     # argparse tree + main(); config validate/show implemented  (DONE, tested)
+            shims.py        # legacy-name entry points  (DONE, tested)
         models.py           # posixAccount/posixGroup/sambaSamAccount mapping, next uid/gid (TODO)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
-        unit/test_samba.py, test_cli.py  (TO WRITE)
+        unit/test_ldap_client.py, test_samba.py, test_cli.py
 
 ## CRITICAL workflow convention — backslash mangling
 
@@ -87,23 +87,37 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **30 passed, 0 failed** (config layer complete: parser,
-schema, paths, secrets, golden compat tests; ldap_client mocked tests).
+Current status: **81 passed, 0 failed** (config layer, ldap_client with
+mocked ldap3, samba hashes/RIDs, CLI tree + shims).
 
 Integration tests against a real slapd are planned but skipped unless
 `TEST_LDAP_URI` is set.
 
-## Code that is ready to paste next (next slice, verified design)
+## Facts established from the Perl source (keep)
 
-`src/smbldap_tools/samba.py` — NT hash = MD4(UTF-16LE(pw)) with pure-Python
-MD4 fallback (hashlib often lacks md4); LM hash = DES over "KGS!@#$%" with
-two 7-byte keys from uppercased 14-char password, DES via
-`cryptography` TripleDES with key repeated 3x; RID = 2*uid + 1000;
-sid = domain_sid + "-" + rid. Test vectors: nt_hash("password") =
-8846F7EAEE8FB117AD06BDD830B7586C, lm_hash("password") =
-E52CAC67419A9A224A3B108F3FA6CB6D, nt_hash("") = 31D6CFE0D16AE931B73C59D7E0C089C0.
+- RIDs (algorithmic, when the sambaDomain entry has sambaAlgorithmicRidBase,
+  default 1000): user RID = 2*uid + base, group RID = 2*gid + base + 1.
+  Otherwise RIDs come from sambaNextRid (which stores the *latest* RID, not
+  the next one) -- that part belongs in models.py since it needs LDAP.
+- sambaLMPassword is "X"*32 unless lanmanPassword is enabled (default off).
+  Deliberate deviation: passwords > 14 bytes get no LM hash instead of the
+  Crypt::SmbHash truncation.
 
-`src/smbldap_tools/cli/__init__.py` and `cli/shims.py` — argparse tree as in
-decision 3, with `main()` returning exit codes, config errors -> stderr +
-exit 2, unimplemented ops print "not implemented yet" + exit 3.
-`config validate` loads config and prints OK
+## CLI conventions
+
+- Exit codes: 0 ok, 1 LDAP error (`ldap_client.LdapError`), 2 config/usage
+  error, 3 "not implemented yet".
+- Handlers are registered in `cli.IMPLEMENTED[(group, action)]`; anything
+  not registered prints "not implemented yet" and accepts any arguments, so
+  legacy shim invocations never crash. Implemented commands reject unknown
+  arguments.
+- Global option `-c/--config FILE` overrides SMBLDAP_CONF.
+
+## Next steps
+
+1. Delete the Perl files and autotools build (hard rule above); replace
+   README with a Python-era README.md.
+2. models.py: entry mapping, next uid/gid/RID allocation (sambaUnixIdPool,
+   sambaNextRid), then implement `user show/list` and `group show/list`
+   (read-only, slave connection) before any write operations.
+3. Integration tests against slapd, skipped unless TEST_LDAP_URI is set.
