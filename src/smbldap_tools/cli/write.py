@@ -22,12 +22,20 @@ import sys
 import time
 
 from .. import accounts, usermod
+from ..caches import Invalidation
+from ..ldap_client import split_dn
 from ..models import GROUP_TYPE_IDS, SID_RE, Directory, ModelError, split_members
 from . import common
 
 NL = chr(10)
 
 log = logging.getLogger(__name__)
+
+
+def rdn_value(dn: str) -> str:
+    """'cn=Domain Admins,ou=Groups,...' -> 'Domain Admins'."""
+    from ..models import unescape_rdn_value
+    return unescape_rdn_value(split_dn(dn)[0][1])
 
 
 # ------------------------------------------------------------ validators
@@ -83,7 +91,7 @@ def cmd_group_add(args: argparse.Namespace) -> int:
             args.group, gid=args.gid, allow_duplicate_gid=args.allow_duplicate_gid,
             sid=args.sid, rid=args.rid, auto_map=args.auto_map,
             group_type=args.group_type, aix=args.aix)
-    common.nscd_invalidate(cfg, "group")
+    common.invalidate_caches(cfg, Invalidation().add_groups(args.group))
     if args.print_gid:
         print(gid)
     return common.EXIT_OK
@@ -98,8 +106,10 @@ def add_group_del_args(p: argparse.ArgumentParser) -> None:
 def cmd_group_del(args: argparse.Namespace) -> int:
     cfg = common.load(args)
     with common.connect(cfg, write=True) as session:
-        Directory(session, cfg.values).delete_group(args.group)
-    common.nscd_invalidate(cfg, "group")
+        entry, primary_users = Directory(session, cfg.values).delete_group(args.group)
+    common.invalidate_caches(cfg, Invalidation()
+                             .add_groups(entry.get("cn"))
+                             .add_users(*entry.values("memberUid"), *primary_users))
     return common.EXIT_OK
 
 
@@ -128,7 +138,11 @@ def cmd_group_mod(args: argparse.Namespace) -> int:
             remove_members=split_members(args.remove_members),
             sid=args.sid, rid=args.rid, auto_map=args.auto_map,
             group_type=args.group_type)
-    common.nscd_invalidate(cfg, "group")
+    inv = (Invalidation().add_groups(args.group, args.new_name)
+           .add_users(*split_members(args.add_members), *split_members(args.remove_members)))
+    # a new gid makes every account with it as primary group stale
+    inv.everything = args.gid is not None
+    common.invalidate_caches(cfg, inv)
     return common.EXIT_OK
 
 
@@ -195,9 +209,8 @@ def cmd_user_del(args: argparse.Namespace) -> int:
                                + ", ".join(sorted(o or "?" for o in others)))
             if problem:
                 raise ModelError(problem + "; nothing was deleted")
-        d.delete_user(entry)
-    common.nscd_invalidate(cfg, "passwd")
-    common.nscd_invalidate(cfg, "group")
+        removed_from = d.delete_user(entry)
+    common.invalidate_caches(cfg, Invalidation().add_users(uid).add_groups(*removed_from))
     if home:
         if os.path.lexists(home):
             try:
@@ -346,8 +359,7 @@ def cmd_user_add(args: argparse.Namespace) -> int:
         result = accounts.add_user(Directory(session, cfg.values), options,
                                    confirm_ous=_confirm_ous,
                                    smbpasswd=_smbpasswd_runner(cfg))
-    common.nscd_invalidate(cfg, "passwd")
-    common.nscd_invalidate(cfg, "group")
+    common.invalidate_caches(cfg, Invalidation().add_users(name).add_groups(*result.groups))
 
     if options.machine:
         if args.wait:
@@ -468,8 +480,9 @@ def cmd_user_mod(args: argparse.Namespace) -> int:
         except ValueError as exc:
             return _usage_error(str(exc))
         usermod.apply_user_mod(d, plan, confirm_ous=_confirm_ous)
-    common.nscd_invalidate(cfg, "passwd")
-    common.nscd_invalidate(cfg, "group")
+    common.invalidate_caches(cfg, Invalidation()
+                             .add_users(plan.entry.get("uid"), plan.new_name)
+                             .add_groups(*(rdn_value(dn) for dn in plan.group_changes)))
     if args.run_passwd:
         from . import main
         argv = (["-c", args.config] if args.config else [])

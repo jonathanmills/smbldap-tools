@@ -14,6 +14,7 @@ import sys
 from .. import userinfo
 from ..ldap_client import LdapError
 from ..models import Directory
+from ..caches import Invalidation
 from . import common
 from .read import _days, _local
 
@@ -108,7 +109,7 @@ def cmd_user_info(args: argparse.Namespace) -> int:
             print("nothing to change")
             return common.EXIT_OK
         session.modify(entry.dn, update.changes)
-    common.nscd_invalidate(cfg, "passwd")
+    common.invalidate_caches(cfg, Invalidation().add_users(user))
     print("LDAP updated")
     return common.EXIT_OK
 

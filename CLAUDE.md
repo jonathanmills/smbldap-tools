@@ -84,6 +84,7 @@ To read the Perl reference implementation, use git history, e.g.
         usermod.py          # plan_user_mod (all checks) + apply_user_mod (writes)  (DONE, tested)
         populate.py         # build_entries / apply_entries (smbldap-populate)  (DONE, tested)
         ldif.py             # minimal LDIF parse/dump (add records)  (DONE, tested)
+        caches.py           # SSSD (sss_cache) + nscd invalidation  (DONE, tested)
         userinfo.py         # gecos fields, update plan, -l formatting  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
@@ -114,7 +115,7 @@ broken files. RULES for all future code in this project:
     make test                 # = pytest -q tests/unit
     make test-integration     # slapd in a podman/docker container
 
-Current status: **376 unit tests passed**; **24 integration tests passed**
+Current status: **383 unit tests passed**; **24 integration tests passed**
 against OpenLDAP 2.6 (both a local slapd and the container via
 `make test-integration`, run with podman inside the cloud sandbox). Plain
 `pytest` runs both directories; the integration tests skip themselves
@@ -176,8 +177,13 @@ Integration test layout (tests/integration/):
 - Write commands: validate everything first, then write as few operations
   as possible (group add = one LDAP add; group mod = one modify + optional
   rename). Per-member problems in group mod are warnings, as in Perl.
-- After a successful change, call common.nscd_invalidate(cfg, "group" or
-  "passwd") (config key nscd, default /usr/sbin/nscd, "" disables).
+- After a successful change, call common.invalidate_caches(cfg,
+  Invalidation().add_users(...).add_groups(...)) with every user/group the
+  command touched (old and new names on renames, groups whose memberUid
+  changed); Invalidation(everything=True) for populate and gid changes.
+  caches.py turns it into `sss_cache -u/-g/-E` (key sss_cache) and
+  `nscd -i passwd|group` (key nscd); each runs if installed, "" disables.
+  Tests: mock_ldap records Invalidations; conftest.invalidated(sess).
 - Local NSS checks (models.local_gid_exists / local_user_exists) mirror
   Perl's getgrgid/getpwnam; tests stub them (conftest no_local_accounts).
 - Filesystem side effects (home dirs) happen after the LDAP change and in
@@ -219,21 +225,15 @@ Integration test layout (tests/integration/):
 
 ## Next steps
 
-1. Backlog items below (SSSD, packaging).
+1. Backlog item below (packaging).
 2. Possible integration-test extensions: run the same suite against
    389-ds or a RHEL-family slapd image; ldaps:// (port 636).
 
 ## Backlog (requested by the user; not started)
 
-- **SSSD as a first-class cache layer.** The Perl tools (2014) only knew
-  nscd; in 2026 most systems run SSSD instead. Keep nscd support (config
-  key `nscd`, common.nscd_invalidate) but add equal support for SSSD:
-  after a change, invalidate the affected entries with `sss_cache`
-  (`-u <user>`, `-g <group>`, or `-E` for everything), configurable like
-  nscd (e.g. a `sss_cache` path key, "" disables) and skipped silently
-  when not installed. Prefer targeted invalidation (the user/group that
-  changed, including renamed ones and groups whose membership changed)
-  over flushing everything. Decide the config surface with the user.
+- ~~SSSD as a first-class cache layer~~ -- DONE: caches.py, config key
+  sss_cache (default /usr/sbin/sss_cache, automatic when installed, ""
+  disables), targeted -u/-g invalidation, -E for populate/gid changes.
 - **Trivial native packaging: `make rpm`, `make srpm`, `make deb`.**
   - RPM: a new spec file (not the deleted Perl smbldap-tools.spec) that
     builds on current Enterprise Linux (RHEL/Rocky/Alma/Oracle 8/9/10) and

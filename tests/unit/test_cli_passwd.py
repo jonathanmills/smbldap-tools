@@ -7,7 +7,7 @@ import io
 
 import pytest
 
-from conftest import CONFIG, NL
+from conftest import CONFIG, NL, invalidated
 from smbldap_tools import samba
 from smbldap_tools.cli import common, main, passwd, shims
 from smbldap_tools.config import load_config
@@ -70,7 +70,7 @@ def test_root_changes_unix_and_samba(mock_ldap, as_root, monkeypatch, capsys):
     assert e.get("sambaNTPassword") == NT_PASSWORD
     assert e.get("userPassword").startswith("{SSHA}")
     assert e.get("sambaPwdLastSet") != "1700000000"
-    assert mock_ldap.calls == [True] and mock_ldap.nscd == ["passwd"]
+    assert mock_ldap.calls == [True] and invalidated(mock_ldap) == [(["alice"], [], False)]
 
 
 def test_root_password_from_stdin(mock_ldap, as_root, monkeypatch, capsys):

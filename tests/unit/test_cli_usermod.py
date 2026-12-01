@@ -5,7 +5,7 @@
 """user mod (smbldap-usermod) through the CLI, against the mock directory."""
 import pytest
 
-from conftest import CONFIG
+from conftest import CONFIG, invalidated
 from smbldap_tools import samba
 from smbldap_tools.cli import _attach_dash_values, common, main, passwd, shims
 from smbldap_tools.models import Directory
@@ -44,7 +44,7 @@ def test_user_mod_basic(ldap, capsys):
     assert _run(capsys, "user", "mod", "-s", "/bin/zsh", "-c", "Alice A.", "alice") == (0, "", "")
     e = _u(ldap, "alice")
     assert (e.get("loginShell"), e.get("gecos")) == ("/bin/zsh", "Alice A.")
-    assert ldap.calls == [True] and ldap.nscd == ["passwd", "group"]
+    assert ldap.calls == [True] and invalidated(ldap) == [(["alice"], [], False)]
 
 
 def test_group_removal_with_dash_value(ldap, capsys):

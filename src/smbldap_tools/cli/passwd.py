@@ -20,6 +20,7 @@ import time
 from ..ldap_client import LdapError
 from ..models import Directory, ModelError
 from ..passwords import password_plan, run_smbpasswd
+from ..caches import Invalidation
 from . import common
 
 
@@ -103,7 +104,7 @@ def cmd_passwd(args: argparse.Namespace) -> int:
         if plan.exop:
             session.password_exop(entry.dn, new, old)
         session.modify(entry.dn, plan.changes)
-    common.nscd_invalidate(cfg, "passwd")
+    common.invalidate_caches(cfg, Invalidation().add_users(user))
     return common.EXIT_OK
 
 

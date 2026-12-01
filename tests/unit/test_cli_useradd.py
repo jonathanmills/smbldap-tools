@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from conftest import CONFIG, DOMAIN_SID, NL
+from conftest import CONFIG, DOMAIN_SID, NL, invalidated
 from smbldap_tools.cli import main, shims, write
 from smbldap_tools.models import Directory
 from test_accounts import add_mapped_groups
@@ -33,7 +33,7 @@ def test_user_add_basic(ldap, capsys):
     assert _run(capsys, "user", "add", "carol") == (0, "", "")
     assert _user(ldap, "carol").get("uidNumber") == "1003"
     assert ldap.calls == [True]
-    assert ldap.nscd == ["passwd", "group"]
+    assert invalidated(ldap) == [(["carol"], [], False)]
 
 
 def test_user_add_samba_with_long_options(ldap, capsys):

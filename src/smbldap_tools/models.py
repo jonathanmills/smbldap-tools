@@ -368,22 +368,24 @@ class Directory:
         self.session.add(dn, attrs)
         return dn, gid
 
-    def delete_group(self, name: str) -> str:
+    def delete_group(self, name: str) -> tuple[Entry, list[str]]:
         """Delete a group (by name, or by gidNumber if `name` is numeric, as
-        smbldap-groupdel did). Warns if it is still somebody's primary group."""
+        smbldap-groupdel did). Warns if it is still somebody's primary group.
+        Returns the deleted entry and the logins that had it as primary group."""
         entry = self.group(name, or_gid=True)
         if entry is None:
             raise ModelError(f"group {name} doesn't exist")
         gid = entry.get("gidNumber")
+        primary: list[str] = []
         if gid and gid.isdigit():
             users = self.session.search(
                 self.cfg.suffix, f"(&(objectClass=posixAccount)(gidNumber={gid}))",
                 attrs=["uid"])
-            if users:
-                log.warning("group %s is the primary group of: %s", name,
-                            ", ".join(sorted(u.get("uid") or u.dn for u in users)))
+            primary = sorted(u.get("uid") or u.dn for u in users)
+            if primary:
+                log.warning("group %s is the primary group of: %s", name, ", ".join(primary))
         self.session.delete(entry.dn)
-        return entry.dn
+        return entry, primary
 
     def _resolve_member(self, member: str) -> tuple[str | None, Entry | None]:
         """LDAP user (canonical uid) or local system user; (None, None) if unknown."""

@@ -118,20 +118,25 @@ def conf(tmp_path, monkeypatch):
 def mock_ldap(conf, monkeypatch):
     """CLI commands talk to the mock directory instead of a server.
 
-    sess.calls records the write flag of every connect(); sess.nscd records
-    nscd invalidations. The session survives the command closing it, so a
-    test can inspect the directory afterwards.
+    sess.calls records the write flag of every connect(); sess.caches the
+    cache invalidations (see invalidated()). The session survives the
+    command closing it, so a test can inspect the directory afterwards.
     """
     sess = make_session()
     sess.close = lambda: None
-    sess.calls, sess.nscd = [], []
+    sess.calls, sess.caches = [], []
 
     def connect(cfg, write=False):
         sess.calls.append(write)
         return sess
     monkeypatch.setattr(common, "connect", connect)
-    monkeypatch.setattr(common, "nscd_invalidate", lambda cfg, db: sess.nscd.append(db))
+    monkeypatch.setattr(common, "invalidate_caches", lambda cfg, inv: sess.caches.append(inv))
     return sess
+
+
+def invalidated(sess):
+    """[(sorted users, sorted groups, everything), ...] recorded by mock_ldap."""
+    return [(sorted(i.users), sorted(i.groups), i.everything) for i in sess.caches]
 
 
 @pytest.fixture(autouse=True)

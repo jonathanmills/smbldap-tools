@@ -284,6 +284,14 @@ Differences from the Perl parser:
 - `sambaUnixIdPooldn` defaults to the `sambaDomainName=<sambaDomain>,<suffix>`
   entry, as before. Unlike the Perl version, settings are not read from
   Samba's `smb.conf` as a fallback; put them in `smbldap.conf`.
+- Name-service caches: after every change the affected entries are
+  invalidated in SSSD (`sss_cache -u <user>` / `-g <group>`, including old
+  and new names on renames and the groups whose membership changed;
+  `sss_cache -E` after `populate` or a gid change) and in nscd (`nscd -i
+  passwd` / `group`; the Perl tools only knew nscd). Each tool is used
+  automatically when installed; `sss_cache=""` or `nscd=""` in
+  `smbldap.conf` turns it off. Failures are ignored (both need root, and
+  the caches expire on their own).
 - With `verify="require"`, connect to the server by a DNS name that is in
   its certificate: the LDAP library (ldap3) does not match IP addresses
   against a certificate's IP subjectAltName entries.

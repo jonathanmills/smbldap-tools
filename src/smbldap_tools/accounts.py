@@ -149,6 +149,7 @@ class UserAddResult:
     gid: int
     home: str | None
     created_ous: list[str]
+    groups: list[str] = field(default_factory=list)  # groups whose memberUid changed
 
 
 def _merge(attrs: dict[str, list[str]], name: str, values: list[str]) -> None:
@@ -416,6 +417,7 @@ def add_user(d: Directory, o: UserAddOptions,
             log.warning("user %s is already a member of %s", name, entry.get("cn"))
             continue
         d.session.modify(entry.dn, [("add", "memberUid", [name])])
+        result.groups.append(entry.get("cn") or entry.dn)
     return result
 
 

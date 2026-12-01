@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from conftest import CONFIG, NL
+from conftest import CONFIG, NL, invalidated
 from smbldap_tools import userinfo
 from smbldap_tools.cli import common, main, shims
 from smbldap_tools.cli import userinfo as cli_userinfo
@@ -126,7 +126,7 @@ def test_root_changes_any_user(mock_ldap, as_root, capsys):
     assert (e.get("cn"), e.get("sn"), e.get("givenName"), e.get("telephoneNumber")) == (
         "Robert Brown", "Brown", "Robert", "555")
     assert e.get("gecos") == "Robert Brown,,555"
-    assert mock_ldap.calls == [True] and mock_ldap.nscd == ["passwd"]
+    assert mock_ldap.calls == [True] and invalidated(mock_ldap) == [(["bob"], [], False)]
 
 
 def test_list(mock_ldap, as_root, capsys, monkeypatch):

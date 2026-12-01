@@ -53,6 +53,7 @@ DEFAULTS = {
     "with_slappasswd": "0",
     "slappasswd": "/usr/sbin/slappasswd",
     "nscd": "/usr/sbin/nscd",
+    "sss_cache": "/usr/sbin/sss_cache",
 }
 
 HASH_SCHEMES = ("CLEARTEXT", "CRYPT", "MD5", "SMD5", "SHA", "SSHA")
@@ -135,6 +136,7 @@ class SmbldapConfig:
     with_slappasswd: str = DEFAULTS["with_slappasswd"]
     slappasswd: str = DEFAULTS["slappasswd"]
     nscd: str = DEFAULTS["nscd"]  # cache to invalidate after changes; "" disables
+    sss_cache: str = DEFAULTS["sss_cache"]  # SSSD cache tool; "" disables
     no_banner: str = ""
 
     @classmethod

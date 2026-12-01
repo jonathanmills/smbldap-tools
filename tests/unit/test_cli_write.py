@@ -5,7 +5,7 @@
 """group add/del/mod through the CLI, against the mock directory."""
 import os
 
-from conftest import CONFIG, DOMAIN_SID
+from conftest import CONFIG, DOMAIN_SID, invalidated
 from smbldap_tools.cli import common, main, shims
 from smbldap_tools.models import Directory
 
@@ -22,11 +22,11 @@ def _group(sess, name):
     return Directory(sess, CONFIG).group(name)
 
 
-def test_group_add_uses_master_and_invalidates_nscd(mock_ldap, capsys):
+def test_group_add_uses_master_and_invalidates_caches(mock_ldap, capsys):
     rc, out, err = _run(capsys, "group", "add", "devs")
     assert (rc, out, err) == (0, "", "")
     assert mock_ldap.calls == [True]
-    assert mock_ldap.nscd == ["group"]
+    assert invalidated(mock_ldap) == [([], ["devs"], False)]
     assert _group(mock_ldap, "devs").get("gidNumber") == "1001"
 
 
@@ -47,7 +47,7 @@ def test_group_add_existing(mock_ldap, capsys):
     rc, _, err = _run(capsys, "group", "add", "staff")
     assert rc == 1
     assert "group staff already exists" in err
-    assert mock_ldap.nscd == []
+    assert invalidated(mock_ldap) == []
 
 
 def test_group_add_usage_errors(mock_ldap, capsys):
@@ -65,7 +65,7 @@ def test_group_del(mock_ldap, capsys):
     rc, _, _ = _run(capsys, "group", "del", "staff")
     assert rc == 0
     assert _group(mock_ldap, "staff") is None
-    assert mock_ldap.nscd == ["group"]
+    assert invalidated(mock_ldap) == [(["alice", "bob"], ["staff"], False)]  # its members
 
 
 def test_group_del_missing(mock_ldap, capsys):
@@ -102,20 +102,3 @@ def test_legacy_shims(mock_ldap, monkeypatch, capsys):
     monkeypatch.setattr("sys.argv", ["smbldap-groupdel", "devs"])
     assert shims.groupdel() == 0
     assert _group(mock_ldap, "devs") is None
-
-
-def test_nscd_invalidate_runs_configured_binary(tmp_path):
-    log = tmp_path / "calls"
-    script = tmp_path / "nscd"
-    script.write_text("#!/bin/sh" + NL + f'echo "$@" >> {log}' + NL)
-    script.chmod(0o755)
-    cfg = type("Cfg", (), {"values": type("V", (), {"nscd": str(script)})()})()
-    common.nscd_invalidate(cfg, "group")
-    assert log.read_text() == "-i group" + NL
-
-
-def test_nscd_invalidate_skips_missing_or_disabled(tmp_path):
-    for path in ("", str(tmp_path / "missing")):
-        cfg = type("Cfg", (), {"values": type("V", (), {"nscd": path})()})()
-        common.nscd_invalidate(cfg, "group")  # no error
-    assert not os.path.exists(tmp_path / "missing")

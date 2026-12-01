@@ -181,7 +181,7 @@ def empty_ldap(conf, monkeypatch):
     sess = empty_directory()
     sess.close = lambda: None
     monkeypatch.setattr(common, "connect", lambda cfg, write=False: sess)
-    monkeypatch.setattr(common, "nscd_invalidate", lambda cfg, db: None)
+    monkeypatch.setattr(common, "invalidate_caches", lambda cfg, inv: None)
     return sess
 
 

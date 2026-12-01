@@ -10,6 +10,7 @@ import sys
 
 from .. import ldif
 from ..populate import PopulateOptions, apply_entries, build_entries
+from ..caches import Invalidation
 from . import common
 
 
@@ -81,8 +82,7 @@ def cmd_populate(args: argparse.Namespace) -> int:
 
     with common.connect(cfg, write=True) as session:
         apply_entries(session, records, pool_dn=v.sambaUnixIdPooldn)
-    common.nscd_invalidate(cfg, "passwd")
-    common.nscd_invalidate(cfg, "group")
+    common.invalidate_caches(cfg, Invalidation(everything=True))
 
     if args.skip_password:
         return common.EXIT_OK

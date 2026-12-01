@@ -91,7 +91,9 @@ def test_add_aix_group(d):
 # --------------------------------------------------------------- delete
 
 def test_delete_group(d):
-    assert d.delete_group("staff") == f"cn=staff,{GROUPS}"
+    entry, primary = d.delete_group("staff")
+    assert entry.dn == f"cn=staff,{GROUPS}" and primary == []
+    assert entry.values("memberUid") == ("alice", "bob")
     assert d.group("staff") is None
 
 
@@ -107,7 +109,7 @@ def test_delete_missing_group(d):
 
 def test_delete_primary_group_warns(d, caplog):
     d.add_group("Domain Users", gid=513)  # alice and bob have gidNumber 513
-    d.delete_group("Domain Users")
+    assert d.delete_group("Domain Users")[1] == ["alice", "bob"]
     assert "primary group of: alice, bob" in caplog.text
 
 

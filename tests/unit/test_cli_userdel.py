@@ -5,7 +5,7 @@
 """user del (smbldap-userdel) against the mock directory."""
 import pytest
 
-from conftest import CONFIG
+from conftest import CONFIG, invalidated
 from smbldap_tools.cli import main, shims, write
 from smbldap_tools.models import Directory
 
@@ -45,7 +45,7 @@ def test_user_del_removes_entry_and_memberships(mock_ldap, capsys):
     assert d.group("Domain Admins").values("memberUid") == ()
     assert d.group("staff").values("memberUid") == ("bob",)
     assert mock_ldap.calls == [True]
-    assert mock_ldap.nscd == ["passwd", "group"]
+    assert invalidated(mock_ldap) == [(["alice"], ["Domain Admins", "staff"], False)]
 
 
 def test_user_del_machine_account(mock_ldap, capsys):
@@ -56,7 +56,7 @@ def test_user_del_machine_account(mock_ldap, capsys):
 def test_user_del_missing(mock_ldap, capsys):
     rc, _, err = _run(capsys, "user", "del", "nobody")
     assert rc == 1 and "user nobody doesn't exist" in err
-    assert mock_ldap.nscd == []
+    assert invalidated(mock_ldap) == []
 
 
 def test_user_del_removes_home(mock_ldap, alice_home, root, capsys):

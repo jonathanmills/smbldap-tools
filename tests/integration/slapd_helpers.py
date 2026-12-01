@@ -46,7 +46,7 @@ def config_lines(uri=None, **extra):
         "sambaUnixIdPooldn": "sambaDomainName=${sambaDomain},${suffix}",
         "hash_encrypt": "SSHA", "crypt_salt_format": "$6$%.16s",
         "userHome": "/home/%U", "userSmbHome": BS + BS + "PDC" + BS + "%U",
-        "userHomeDrive": "H:", "mailDomain": "example.com", "nscd": "",
+        "userHomeDrive": "H:", "mailDomain": "example.com", "nscd": "", "sss_cache": "",
         "defaultMaxPasswordAge": "",
     }
     values.update(extra)
