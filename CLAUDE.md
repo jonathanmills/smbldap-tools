@@ -111,13 +111,34 @@ broken files. RULES for all future code in this project:
 
     source .venv/bin/activate
     pip install -e ".[dev]"
-    pytest -q
+    make test                 # = pytest -q tests/unit
+    make test-integration     # slapd in a podman/docker container
 
-Current status: **376 passed, 0 failed**. Every command of the Perl tools
-is implemented (tested against ldap3's mock server only).
+Current status: **376 unit tests passed**; **24 integration tests passed**
+against OpenLDAP 2.6 (both a local slapd and the container via
+`make test-integration`, run with podman inside the cloud sandbox). Plain
+`pytest` runs both directories; the integration tests skip themselves
+unless TEST_LDAP_URI is set.
 
-Integration tests against a real slapd are planned but skipped unless
-`TEST_LDAP_URI` is set.
+Integration test layout (tests/integration/):
+- run-slapd.sh: writes slapd.conf (core/cosine/nis/inetorgperson/misc +
+  Samba schema, mdb for dc=example,dc=com, rootdn cn=Manager / "secret",
+  self-service ACLs, self-signed cert with SAN localhost/127.0.0.1) and
+  starts slapd; used by the Containerfile and for local runs.
+- Containerfile: ubuntu:24.04 + slapd; samba.schema extracted from the
+  samba .deb at build time (not vendored: Samba is GPLv3).
+- run-tests.sh: build, run on 127.0.0.1:$LDAP_TEST_PORT (3890), copy the
+  cert out (TEST_LDAP_CAFILE), pytest, always remove the container.
+- slapd_helpers.py holds helpers; conftest.py only hooks/fixtures. Do NOT
+  `from conftest import` in integration tests: tests/unit has its own
+  conftest.py and the name is ambiguous.
+- Each test wipes everything under the suffix and runs populate.
+- Cloud-sandbox podman quirks (not needed on a Mac/normal Linux): this VM
+  has hybrid cgroups, so /etc/containers/containers.conf needs
+  runtime = "runc", cgroup_manager = "cgroupfs", network_backend =
+  "netavark", and builds need BUILDAH_ISOLATION=chroot.
+- Findings so far: ldap3 cannot verify certificates by IP SAN (use a DNS
+  name with verify=require); everything else matched the mock-based tests.
 
 ## Facts established from the Perl source (keep)
 
@@ -198,9 +219,9 @@ Integration tests against a real slapd are planned but skipped unless
 
 ## Next steps
 
-1. Integration tests against a real slapd (schema, ACLs, modify atomicity,
-   STARTTLS), skipped unless TEST_LDAP_URI is set. In progress.
-2. Backlog items below.
+1. Backlog items below (SSSD, packaging).
+2. Possible integration-test extensions: run the same suite against
+   389-ds or a RHEL-family slapd image; ldaps:// (port 636).
 
 ## Backlog (requested by the user; not started)
 

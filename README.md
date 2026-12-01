@@ -284,6 +284,9 @@ Differences from the Perl parser:
 - `sambaUnixIdPooldn` defaults to the `sambaDomainName=<sambaDomain>,<suffix>`
   entry, as before. Unlike the Perl version, settings are not read from
   Samba's `smb.conf` as a fallback; put them in `smbldap.conf`.
+- With `verify="require"`, connect to the server by a DNS name that is in
+  its certificate: the LDAP library (ldap3) does not match IP addresses
+  against a certificate's IP subjectAltName entries.
 - Old-style server settings still work: a bare host name in
   `masterLDAP`/`slaveLDAP` with `masterPort`/`slavePort`, and `ldapSSL="1"`
   for ldaps. If the slave server cannot be reached, the master is used, as
@@ -296,11 +299,39 @@ attribute (usually `1000`), exactly as with the Perl 0.9.7+ releases.
 ## Development
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 . .venv/bin/activate
 pip install -e ".[dev]"
-pytest -q
+make test               # unit tests, no LDAP server needed
 ```
+
+### Integration tests against a real OpenLDAP server
+
+```bash
+make test-integration
+```
+
+This needs podman or docker (Podman Desktop on macOS works; its podman
+machine must be running). It builds a small image
+(`tests/integration/Containerfile`: OpenLDAP 2.6 from Ubuntu 24.04 plus the
+Samba schema), starts it on `127.0.0.1:3890`, runs `tests/integration`
+against it and removes the container again. The tests run the real
+commands and check what only a real server can: schema validity of every
+entry written, password hashes (by binding with them), ACLs for the
+self-service commands, STARTTLS with certificate verification, and atomic
+counter updates under concurrency.
+
+Settings: `CONTAINER_ENGINE=docker`, `LDAP_TEST_PORT=...`,
+`PYTHON=/path/to/venv/python`, and extra pytest arguments after `--` when
+calling `tests/integration/run-tests.sh` directly.
+
+Without a container: start a server with
+`tests/integration/run-slapd.sh WORKDIR --background` (needs slapd and a
+`samba.schema`; see the script), then run
+`TEST_LDAP_URI=ldap://127.0.0.1:389 pytest tests/integration`.
+The integration tests are skipped when `TEST_LDAP_URI` is not set, so a
+plain `pytest` runs only the unit tests. They delete everything below
+`dc=example,dc=com`: never point them at a real directory.
 
 `CLAUDE.md` holds the design decisions and coding conventions for this port.
 
