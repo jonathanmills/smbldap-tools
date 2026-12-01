@@ -1,0 +1,15 @@
+[console_scripts]
+smbldap = smbldap_tools.cli:main
+smbldap-groupadd = smbldap_tools.cli.shims:groupadd
+smbldap-groupdel = smbldap_tools.cli.shims:groupdel
+smbldap-grouplist = smbldap_tools.cli.shims:grouplist
+smbldap-groupmod = smbldap_tools.cli.shims:groupmod
+smbldap-groupshow = smbldap_tools.cli.shims:groupshow
+smbldap-passwd = smbldap_tools.cli.shims:passwd
+smbldap-populate = smbldap_tools.cli.shims:populate
+smbldap-useradd = smbldap_tools.cli.shims:useradd
+smbldap-userdel = smbldap_tools.cli.shims:userdel
+smbldap-userinfo = smbldap_tools.cli.shims:userinfo
+smbldap-userlist = smbldap_tools.cli.shims:userlist
+smbldap-usermod = smbldap_tools.cli.shims:usermod
+smbldap-usershow = smbldap_tools.cli.shims:usershow
