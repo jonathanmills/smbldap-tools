@@ -1,4 +1,0 @@
-ldap3>=2.9
-
-[dev]
-pytest>=8
