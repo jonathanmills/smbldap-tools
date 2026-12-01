@@ -16,17 +16,32 @@ two deliberate fixes:
 """
 from __future__ import annotations
 
+import grp
+import logging
+import pwd
+import re
+
 from . import samba
 from .config.schema import SmbldapConfig
-from .ldap_client import Entry, Session
+from .ldap_client import Change, Entry, Session
+
+log = logging.getLogger(__name__)
 
 BS = chr(92)
+D = BS + "d"
+
+#: Any SID, e.g. S-1-5-21-1-2-3-512 or the builtin S-1-5-32-544 (same check as Perl -s).
+SID_RE = re.compile("^S-" + D + "+(-" + D + "+)+$")
+
+# RFC 4514: characters escaped anywhere in an RDN value.
+_RDN_SPECIAL = set(',+"<>;=') | {BS}
 
 _FILTER_ESCAPES = {BS: BS + "5c", "*": BS + "2a", "(": BS + "28", ")": BS + "29",
                    chr(0): BS + "00"}
 
 #: sambaGroupType values used by smbldap-tools (Samba's SID_NAME_USE).
 GROUP_TYPES = {2: "domain", 4: "local", 5: "builtin"}
+GROUP_TYPE_IDS = {name: num for num, name in GROUP_TYPES.items()}
 
 #: How many allocation attempts before giving up (conflicts + used numbers).
 MAX_ALLOCATION_TRIES = 1000
@@ -50,6 +65,44 @@ def escape_filter(value: str, wildcards: bool = False) -> str:
         else:
             out.append(_FILTER_ESCAPES.get(ch, ch))
     return "".join(out)
+
+
+def escape_rdn_value(value: str) -> str:
+    """Escape a value for use in a DN component (RFC 4514)."""
+    out = []
+    for i, ch in enumerate(value):
+        if ch in _RDN_SPECIAL:
+            out.append(BS + ch)
+        elif ch == chr(0):
+            out.append(BS + "00")
+        elif (i == 0 and ch in " #") or (i == len(value) - 1 and ch == " "):
+            out.append(BS + ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def local_gid_exists(gid: int) -> bool:
+    """True if the system (NSS: /etc/group, nss_ldap, sssd...) knows this gid.
+    The Perl tools checked getgrgid() the same way."""
+    try:
+        grp.getgrgid(gid)
+        return True
+    except KeyError:
+        return False
+
+
+def local_user_exists(name: str) -> bool:
+    try:
+        pwd.getpwnam(name)
+        return True
+    except KeyError:
+        return False
+
+
+def split_members(value: str | None) -> list[str]:
+    """'a, b,,c' -> ['a', 'b', 'c'] (legacy comma-separated member lists)."""
+    return [m.strip() for m in (value or "").split(",") if m.strip()]
 
 
 def group_type_name(value: str | None) -> str | None:
@@ -231,3 +284,172 @@ class Directory:
     def next_rid(self) -> int:
         # sambaNextRid holds the latest RID handed out, not the next one.
         return self._next_id("sambaNextRid", self.domain_entry, self.rid_is_free, bias=1)
+
+    # --------------------------------------------------- group mutations
+
+    def group_dn(self, name: str) -> str:
+        return f"cn={escape_rdn_value(name)},{self._require('groupsdn')}"
+
+    def _check_gid_available(self, gid: int, own_dn: str | None = None) -> None:
+        owner = self.group_by_gid(gid)
+        if owner is not None and owner.dn != own_dn:
+            raise ModelError(f"gid {gid} is already used by {owner.dn} (use -o to allow)")
+        if owner is None and local_gid_exists(gid):
+            raise ModelError(f"gid {gid} is already used by a system group (use -o to allow)")
+
+    def _check_sid_available(self, sid: str, own_dn: str | None = None) -> None:
+        owner = self.account_by_sid(sid)
+        if owner is not None and owner.dn != own_dn:
+            raise ModelError(f"SID {sid} is already used by {owner.dn}")
+
+    def group_sid(self, gid: int, sid: str | None = None, rid: int | None = None,
+                  auto: bool = False) -> str | None:
+        """The SID a group mapping should get: an explicit SID wins, then an
+        explicit RID, then (auto) the next RID for this gid. None = no mapping."""
+        if sid:
+            if not SID_RE.match(sid):
+                raise ModelError(f"invalid SID: {sid}")
+            return sid
+        if rid is not None:
+            return samba.make_sid(self._require("SID"), rid)
+        if auto:
+            return samba.make_sid(self._require("SID"), self.group_rid(gid))
+        return None
+
+    def add_group(self, name: str, gid: int | None = None, allow_duplicate_gid: bool = False,
+                  sid: str | None = None, rid: int | None = None, auto_map: bool = False,
+                  group_type: str | None = None, aix: bool = False) -> tuple[str, int]:
+        """Create a posixGroup (optionally Samba-mapped) in one add operation.
+        Returns (dn, gid). Everything is checked before anything is written."""
+        if self.find_groups(name):
+            raise ModelError(f"group {name} already exists")
+        if gid is None:
+            gid = self.next_gid()
+        elif not allow_duplicate_gid:
+            self._check_gid_available(gid)
+
+        dn = self.group_dn(name)
+        object_classes = ["top", "posixGroup"]
+        attrs: dict[str, list[str] | str] = {"cn": name, "gidNumber": str(gid)}
+
+        group_sid = self.group_sid(gid, sid, rid, auto_map)
+        if group_sid:
+            self._check_sid_available(group_sid)
+            object_classes.append("sambaGroupMapping")
+            attrs["sambaSID"] = group_sid
+            attrs["sambaGroupType"] = str(GROUP_TYPE_IDS[group_type or "domain"])
+            attrs["displayName"] = name
+        if aix:
+            object_classes.append("AIXAuxGroup")
+            attrs["AIXGroupAdminList"] = "root"
+            attrs["isAdministrator"] = "false"
+
+        attrs["objectClass"] = object_classes
+        self.session.add(dn, attrs)
+        return dn, gid
+
+    def delete_group(self, name: str) -> str:
+        """Delete a group (by name, or by gidNumber if `name` is numeric, as
+        smbldap-groupdel did). Warns if it is still somebody's primary group."""
+        entry = self.group(name, or_gid=True)
+        if entry is None:
+            raise ModelError(f"group {name} doesn't exist")
+        gid = entry.get("gidNumber")
+        if gid and gid.isdigit():
+            users = self.session.search(
+                self.cfg.suffix, f"(&(objectClass=posixAccount)(gidNumber={gid}))",
+                attrs=["uid"])
+            if users:
+                log.warning("group %s is the primary group of: %s", name,
+                            ", ".join(sorted(u.get("uid") or u.dn for u in users)))
+        self.session.delete(entry.dn)
+        return entry.dn
+
+    def _resolve_member(self, member: str) -> tuple[str | None, Entry | None]:
+        """LDAP user (canonical uid) or local system user; (None, None) if unknown."""
+        user = self.user(member)
+        if user is not None:
+            return user.get("uid") or member, user
+        if local_user_exists(member):
+            return member, None
+        return None, None
+
+    def modify_group(self, name: str, gid: int | None = None,
+                     allow_duplicate_gid: bool = False, new_name: str | None = None,
+                     add_members: list[str] = (), remove_members: list[str] = (),
+                     sid: str | None = None, rid: int | None = None, auto_map: bool = False,
+                     group_type: str | None = None) -> str:
+        """Change a group; all attribute changes go in one modify, a rename
+        follows. Returns the (possibly new) DN. Problems with individual
+        members are warnings (as in smbldap-groupmod); everything else is
+        checked before anything is written."""
+        entry = self.group(name)
+        if entry is None:
+            raise ModelError(f"group {name} doesn't exist")
+        if new_name is not None and new_name != name and self.find_groups(new_name):
+            raise ModelError(f"group {new_name} already exists")
+
+        changes: list[Change] = []
+        current_gid = int(entry.get("gidNumber") or -1)
+        effective_gid = current_gid
+        if gid is not None and gid != current_gid:
+            if not allow_duplicate_gid:
+                self._check_gid_available(gid, own_dn=entry.dn)
+            changes.append(("replace", "gidNumber", [str(gid)]))
+            effective_gid = gid
+
+        members = set(entry.values("memberUid"))
+        to_add = []
+        for member in add_members:
+            uid, _ = self._resolve_member(member)
+            if uid is None:
+                log.warning("user does not exist: %s", member)
+            elif uid in members or uid in to_add:
+                log.warning("user already in the group: %s", uid)
+            else:
+                to_add.append(uid)
+        if to_add:
+            changes.append(("add", "memberUid", to_add))
+
+        group_sid_now = entry.get("sambaSID")
+        to_remove = []
+        for member in remove_members:
+            uid, user = self._resolve_member(member)
+            uid = uid or member
+            if (user is not None and group_sid_now
+                    and user.get("sambaPrimaryGroupSID") == group_sid_now):
+                # The Perl script meant to do this but read the attribute
+                # from the group entry, so the check never fired.
+                log.warning("cannot remove user from their primary group: %s", uid)
+            elif uid not in members:
+                log.warning("user is not in the group: %s", uid)
+            elif uid not in to_remove:
+                to_remove.append(uid)
+        if to_remove:
+            changes.append(("delete", "memberUid", to_remove))
+
+        new_sid = self.group_sid(effective_gid, sid, rid, auto_map)
+        mapped = entry.has_object_class("sambaGroupMapping")
+        if new_sid:
+            self._check_sid_available(new_sid, own_dn=entry.dn)
+            if not mapped:
+                changes.append(("add", "objectClass", ["sambaGroupMapping"]))
+            changes.append(("replace", "sambaSID", [new_sid]))
+            if group_type:
+                changes.append(("replace", "sambaGroupType", [str(GROUP_TYPE_IDS[group_type])]))
+            elif entry.get("sambaGroupType") is None:
+                changes.append(("replace", "sambaGroupType", [str(GROUP_TYPE_IDS["domain"])]))
+        elif group_type:
+            if not mapped:
+                raise ModelError(f"group {name} has no Samba mapping; "
+                                 "give -a, -r or -s together with -t")
+            changes.append(("replace", "sambaGroupType", [str(GROUP_TYPE_IDS[group_type])]))
+
+        self.session.modify(entry.dn, changes)
+
+        dn = entry.dn
+        if new_name is not None and new_name != name:
+            dn = self.session.rename(dn, f"cn={escape_rdn_value(new_name)}")
+            if entry.get("displayName") == name:
+                self.session.modify(dn, [("replace", "displayName", [new_name])])
+        return dn

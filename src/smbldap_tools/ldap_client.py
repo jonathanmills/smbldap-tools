@@ -16,8 +16,10 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from ldap3 import (ALL, AUTO_BIND_NO_TLS, AUTO_BIND_TLS_BEFORE_BIND, BASE, LEVEL,
-                   MODIFY_ADD, MODIFY_DELETE, SUBTREE, Connection, Server, Tls)
+                   MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE, SUBTREE, Connection, Server,
+                   Tls)
 from ldap3.core.exceptions import LDAPException
+from ldap3.utils.dn import to_dn
 
 from .config import Config
 from .config.secrets import SecretStr
@@ -43,6 +45,12 @@ RC_NO_SUCH_OBJECT = 32
 RC_ATTRIBUTE_OR_VALUE_EXISTS = 20
 
 PAGE_SIZE = 500
+
+_MODIFY_OPS = {"add": MODIFY_ADD, "delete": MODIFY_DELETE, "replace": MODIFY_REPLACE}
+
+#: One attribute change: (operation, attribute, values); operation is
+#: "add", "delete" or "replace". Delete with no values removes the attribute.
+Change = tuple[str, str, list[str]]
 CONNECT_TIMEOUT = 60  # seconds, as in the Perl version
 
 
@@ -156,6 +164,33 @@ class Session:
         if rc in (RC_NO_SUCH_ATTRIBUTE, RC_ATTRIBUTE_OR_VALUE_EXISTS):
             return False
         raise self._fail(f"modify {attr} of {dn}")
+
+
+    # ------------------------------------------------------------- writes
+
+    def add(self, dn: str, attrs: dict[str, list[str] | str]) -> None:
+        if not self.conn.add(dn, attributes=attrs):
+            raise self._fail(f"add {dn}")
+
+    def delete(self, dn: str) -> None:
+        if not self.conn.delete(dn):
+            raise self._fail(f"delete {dn}")
+
+    def modify(self, dn: str, changes: list[Change]) -> None:
+        """Apply all changes in one (atomic) modify operation."""
+        if not changes:
+            return
+        spec: dict[str, list] = {}
+        for op, attr, values in changes:
+            spec.setdefault(attr, []).append((_MODIFY_OPS[op], list(values)))
+        if not self.conn.modify(dn, spec):
+            raise self._fail(f"modify {dn}")
+
+    def rename(self, dn: str, new_rdn: str) -> str:
+        """Change the RDN, keeping the parent; returns the new DN."""
+        if not self.conn.modify_dn(dn, new_rdn, delete_old_dn=True):
+            raise self._fail(f"rename {dn} to {new_rdn}")
+        return ",".join([new_rdn] + to_dn(dn)[1:])
 
 
 class LdapClient:

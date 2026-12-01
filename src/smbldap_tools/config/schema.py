@@ -52,6 +52,7 @@ DEFAULTS = {
     "smbpasswd": "/usr/bin/smbpasswd",
     "with_slappasswd": "0",
     "slappasswd": "/usr/sbin/slappasswd",
+    "nscd": "/usr/sbin/nscd",
 }
 
 DN_FIELDS = ("usersdn", "computersdn", "groupsdn", "idmapdn", "sambaUnixIdPooldn")
@@ -132,6 +133,7 @@ class SmbldapConfig:
     smbpasswd: str = DEFAULTS["smbpasswd"]
     with_slappasswd: str = DEFAULTS["with_slappasswd"]
     slappasswd: str = DEFAULTS["slappasswd"]
+    nscd: str = DEFAULTS["nscd"]  # cache to invalidate after changes; "" disables
     no_banner: str = ""
 
     @classmethod

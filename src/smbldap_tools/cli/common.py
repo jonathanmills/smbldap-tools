@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 
 from ..config import Config, ConfigError, load_config
 from ..ldap_client import LdapClient, Session
@@ -34,3 +35,17 @@ def connect(cfg: Config, write: bool = False) -> Session:
     Tests replace this function to inject a mock directory."""
     client = LdapClient(cfg)
     return client.connect_master() if write else client.connect_slave()
+
+
+def nscd_invalidate(cfg: Config, database: str) -> None:
+    """Flush the nscd cache for `database` ("passwd", "group") after a change,
+    like the Perl nsc_invalidate(). Silently skipped if nscd is not configured
+    or not installed; failures are ignored (the cache expires anyway)."""
+    path = cfg.values.nscd
+    if not path or not os.access(path, os.X_OK):
+        return
+    try:
+        subprocess.run([path, "-i", database], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass

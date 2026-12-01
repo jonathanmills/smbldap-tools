@@ -7,6 +7,7 @@
 import pytest
 from ldap3 import MOCK_SYNC, Connection, Server
 
+from smbldap_tools import models
 from smbldap_tools.cli import common
 from smbldap_tools.config.schema import SmbldapConfig
 from smbldap_tools.ldap_client import Session
@@ -115,13 +116,27 @@ def conf(tmp_path, monkeypatch):
 
 @pytest.fixture
 def mock_ldap(conf, monkeypatch):
-    """CLI commands talk to the mock directory instead of a server."""
+    """CLI commands talk to the mock directory instead of a server.
+
+    sess.calls records the write flag of every connect(); sess.nscd records
+    nscd invalidations. The session survives the command closing it, so a
+    test can inspect the directory afterwards.
+    """
     sess = make_session()
-    calls = []
+    sess.close = lambda: None
+    sess.calls, sess.nscd = [], []
 
     def connect(cfg, write=False):
-        calls.append(write)
+        sess.calls.append(write)
         return sess
     monkeypatch.setattr(common, "connect", connect)
-    sess.calls = calls
+    monkeypatch.setattr(common, "nscd_invalidate", lambda cfg, db: sess.nscd.append(db))
     return sess
+
+
+@pytest.fixture(autouse=True)
+def no_local_accounts(monkeypatch):
+    """Keep tests independent of the machine's /etc/passwd and /etc/group:
+    only the user "localuser" and the gid 4000 exist locally."""
+    monkeypatch.setattr(models, "local_user_exists", lambda name: name == "localuser")
+    monkeypatch.setattr(models, "local_gid_exists", lambda gid: gid == 4000)

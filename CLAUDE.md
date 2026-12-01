@@ -73,13 +73,15 @@ To read the Perl reference implementation, use git history, e.g.
             __init__.py     # argparse tree + main(); config validate/show  (DONE, tested)
             common.py       # exit codes, load(), connect() (tests monkeypatch connect)
             read.py         # user/group show/list, legacy output formats  (DONE, tested)
+            write.py        # group add/del/mod  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
-        models.py           # Directory: lookups, filter escaping, uid/gid/RID allocation  (DONE, tested)
+        models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
         unit/conftest.py    # mock Samba domain via ldap3 MOCK_SYNC + config-file fixtures
-        unit/test_ldap_client.py, test_samba.py, test_cli.py, test_models.py, test_cli_read.py
+        unit/test_ldap_client.py, test_samba.py, test_cli.py, test_models.py, test_cli_read.py,
+        unit/test_models_groups.py, test_cli_write.py
 
 ## CRITICAL workflow convention — backslash mangling
 
@@ -100,8 +102,8 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **134 passed, 0 failed** (config layer, ldap_client,
-samba hashes/RIDs, models, CLI tree + shims, read-only commands).
+Current status: **169 passed, 0 failed** (config layer, ldap_client,
+samba hashes/RIDs, models, CLI tree + shims, read commands, group writes).
 
 Integration tests against a real slapd are planned but skipped unless
 `TEST_LDAP_URI` is set.
@@ -129,6 +131,16 @@ Integration tests against a real slapd are planned but skipped unless
 - ldap3 MOCK_SYNC quirk: a failed delete+add modify is NOT atomic in the
   mock (it applies the add). Test swap conflicts with a fake session.
 
+- Write commands: validate everything first, then write as few operations
+  as possible (group add = one LDAP add; group mod = one modify + optional
+  rename). Per-member problems in group mod are warnings, as in Perl.
+- After a successful change, call common.nscd_invalidate(cfg, "group" or
+  "passwd") (config key nscd, default /usr/sbin/nscd, "" disables).
+- Local NSS checks (models.local_gid_exists / local_user_exists) mirror
+  Perl's getgrgid/getpwnam; tests stub them (conftest no_local_accounts).
+- Still to port for user add: legacy key userHomePrefix (0.8.4 and older)
+  means userHome = "<userHomePrefix>/%U" when userHome is unset.
+
 ## CLI conventions
 
 - Exit codes: 0 ok, 1 LDAP error (`ldap_client.LdapError`), 2 config/usage
@@ -141,15 +153,17 @@ Integration tests against a real slapd are planned but skipped unless
 - Adding a command: write add_<x>_args(parser) + cmd_<x>(args) and register
   it in a COMMANDS dict (see cli/read.py); handlers get LDAP via
   common.connect(cfg, write=...) and wrap it in models.Directory.
+- Warnings go through logging (stderr "smbldap: WARNING: ..."); in tests
+  assert them with caplog, not capsys.
 - Every subcommand accepts -?/--help; -h too unless the command uses -h
   itself (user show -h = human-readable, as in smbldap-usershow).
 - Output deviations from Perl are listed in README.md; keep that list current.
 
 ## Next steps
 
-1. Write operations, simplest first: `group add/del/mod`, then
-   `user add/del/mod`, `passwd`, `populate`, `user info`. Each needs: Perl
-   option parity (read the .pl from git history), master connection,
-   models helpers for building entries.
+1. `user add/del/mod` (largest: smbldap-useradd.pl and smbldap-usermod.pl
+   in git history), then `passwd`, `populate`, `user info`. Reuse the
+   group-command pattern: models method that validates first, thin CLI
+   handler in cli/write.py.
 2. Integration tests against slapd, skipped unless TEST_LDAP_URI is set
    (the mock does not check schema, ACLs or modify atomicity).

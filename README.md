@@ -22,7 +22,8 @@ contributors, which is no longer maintained. Existing configuration files
 | uid/gid/RID allocation (`sambaUnixIdPool`, `sambaNextRid`) | done (library only) |
 | LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
 | `user show`, `user list`, `group show`, `group list` | done |
-| `user add/del/mod/info`, `group add/del/mod`, `populate`, `passwd` | not implemented yet (exit code 3) |
+| `group add`, `group del`, `group mod` | done |
+| `user add/del/mod/info`, `populate`, `passwd` | not implemented yet (exit code 3) |
 
 ## Installation
 
@@ -81,6 +82,26 @@ Output of `show` and `list` follows the old scripts, with these differences:
   credentials from `smbldap_bind.conf`.
 - Values in LDAP search filters are escaped, so a name containing `*`, `(`
   or `)` is matched literally. `list` templates still accept `*` wildcards.
+
+The group commands keep the old options. Differences:
+
+- Errors exit with 1 (or 2 for bad options) instead of 6, 7 or 8.
+- Everything is checked before anything is written. For example,
+  `smbldap-groupadd -r RID` used to create the group and only then notice
+  that the SID was taken; now nothing is created. `group mod` also refuses
+  a SID that belongs to another entry (the old script did not check).
+- `group add` creates the group, including its Samba mapping, in a single
+  LDAP operation.
+- `group mod -t TYPE` on its own changes the type of an already mapped group
+  (the old script silently ignored `-t` without `-a`/`-r`/`-s`); on an
+  unmapped group it is an error. `group add -t` without `-a`/`-r`/`-s` is
+  a usage error.
+- `group mod -x` refuses to remove a user from their Samba primary group
+  (`sambaPrimaryGroupSID`). The old script meant to do this, but the check
+  never triggered.
+- `group mod -n` keeps the group in its current OU and also renames
+  `displayName` if it was equal to the old name.
+- `group del` warns if the group is still some user's primary group.
 
 ### Exit codes
 

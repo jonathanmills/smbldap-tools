@@ -18,7 +18,7 @@ from .. import __version__
 from ..config import ConfigError, ConfigParseError
 from ..ldap_client import LdapError
 from ..models import ModelError
-from . import read
+from . import read, write
 from .common import (EXIT_CONFIG, EXIT_LDAP, EXIT_NOT_IMPLEMENTED, EXIT_OK,  # noqa: F401
                      PROG, load)
 
@@ -91,14 +91,14 @@ def _no_args(p: argparse.ArgumentParser) -> None:
 IMPLEMENTED = {
     ("config", "validate"): cmd_config_validate,
     ("config", "show"): cmd_config_show,
-    **{key: handler for key, (_, handler) in read.COMMANDS.items()},
+    **{key: handler for key, (_, handler) in {**read.COMMANDS, **write.COMMANDS}.items()},
 }
 
 #: (group, action) -> function adding that command's arguments.
 ARGUMENTS = {
     ("config", "validate"): _no_args,
     ("config", "show"): _no_args,
-    **{key: adder for key, (adder, _) in read.COMMANDS.items()},
+    **{key: adder for key, (adder, _) in {**read.COMMANDS, **write.COMMANDS}.items()},
 }
 
 
