@@ -19,8 +19,10 @@ contributors, which is no longer maintained. Existing configuration files
 | Reading legacy `smbldap.conf` / `smbldap_bind.conf` | done |
 | `smbldap config validate`, `smbldap config show` | done |
 | NT/LM password hashes, SID/RID calculation | done (library only) |
-| LDAP connection (master/slave, STARTTLS, ldaps) | done, not yet tested against a server |
-| `user`, `group`, `populate`, `passwd` commands | not implemented yet (exit code 3) |
+| uid/gid/RID allocation (`sambaUnixIdPool`, `sambaNextRid`) | done (library only) |
+| LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
+| `user show`, `user list`, `group show`, `group list` | done |
+| `user add/del/mod/info`, `group add/del/mod`, `populate`, `passwd` | not implemented yet (exit code 3) |
 
 ## Installation
 
@@ -64,6 +66,21 @@ operation:
 
 `smbldap-config`, the old interactive configuration editor, is replaced by
 `smbldap config validate` and `smbldap config show`.
+
+Output of `show` and `list` follows the old scripts, with these differences:
+
+- `user show` prints `userPassword`, `sambaNTPassword`, `sambaLMPassword` and
+  `sambaPasswordHistory` as `<redacted>`; add `--show-secrets` to see them.
+- `list` output is sorted by uid/gid number.
+- `group list TEMPLATE` matches the group name (`cn`) as well as
+  `displayName` (the old script only checked `displayName`).
+- `user list -e` prints shadowMax and shadowMin under the right headings
+  (the old script swapped them).
+- The old non-root mode of `smbldap-userlist`/`-grouplist` (bind as yourself
+  and see only your own entry) is not supported; the commands use the
+  credentials from `smbldap_bind.conf`.
+- Values in LDAP search filters are escaped, so a name containing `*`, `(`
+  or `)` is matched literally. `list` templates still accept `*` wildcards.
 
 ### Exit codes
 
@@ -110,6 +127,10 @@ Differences from the Perl parser:
   warning, as the old names of `hash_encrypt` and `crypt_salt_format`.
 - `${name}` references to other keys are expanded; circular references are an
   error.
+- Old-style server settings still work: a bare host name in
+  `masterLDAP`/`slaveLDAP` with `masterPort`/`slavePort`, and `ldapSSL="1"`
+  for ldaps. If the slave server cannot be reached, the master is used, as
+  before.
 
 Upgrading from 0.9.6 or older: if you rely on the old algorithmic RID
 allocation, your `sambaDomain` entry needs a `sambaAlgorithmicRidBase`

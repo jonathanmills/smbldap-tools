@@ -3,6 +3,7 @@
 # Licensed under GPL-2.0-or-later; see COPYING.
 
 import pytest
+
 from smbldap_tools.config.schema import ConfigError, SmbldapConfig, interpolate
 
 
@@ -40,3 +41,11 @@ def test_validation():
         SmbldapConfig.from_dict({"suffix": "dc=x", "verify": "bogus"})
     with pytest.raises(ConfigError, match="SID"):
         SmbldapConfig.from_dict({"suffix": "dc=x", "SID": "not-a-sid"})
+
+
+def test_legacy_port_and_ssl_keys_are_known_and_validated():
+    cfg = SmbldapConfig.from_dict({"suffix": "dc=x", "masterPort": "389", "ldapSSL": "1"})
+    assert cfg.masterPort == "389" and cfg.ldapSSL == "1" and not cfg.extra
+    for bad in ({"masterPort": "http"}, {"slavePort": "70000"}, {"ldapSSL": "yes"}):
+        with pytest.raises(ConfigError):
+            SmbldapConfig.from_dict({"suffix": "dc=x", **bad})

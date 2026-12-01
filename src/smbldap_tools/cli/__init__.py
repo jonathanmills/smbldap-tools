@@ -11,22 +11,18 @@ from __future__ import annotations
 
 import argparse
 import logging
-import os
 import sys
 from dataclasses import fields
 
 from .. import __version__
-from ..config import Config, ConfigError, ConfigParseError, load_config
+from ..config import ConfigError, ConfigParseError
 from ..ldap_client import LdapError
-
-EXIT_OK = 0
-EXIT_LDAP = 1
-EXIT_CONFIG = 2
-EXIT_NOT_IMPLEMENTED = 3
+from ..models import ModelError
+from . import read
+from .common import (EXIT_CONFIG, EXIT_LDAP, EXIT_NOT_IMPLEMENTED, EXIT_OK,  # noqa: F401
+                     PROG, load)
 
 BS = chr(92)
-
-PROG = "smbldap"
 
 # (group, action, help). group None = top-level command.
 COMMANDS: tuple[tuple[str | None, str, str], ...] = (
@@ -54,17 +50,10 @@ GROUP_HELP = {
 }
 
 
-# ----------------------------------------------------------------- handlers
-
-def _load(args: argparse.Namespace) -> Config:
-    env = dict(os.environ)
-    if args.config:
-        env["SMBLDAP_CONF"] = args.config
-    return load_config(env)
-
+# --------------------------------------------------------- config commands
 
 def cmd_config_validate(args: argparse.Namespace) -> int:
-    cfg = _load(args)
+    cfg = load(args)
     print(f"{cfg.paths.main_conf}: OK")
     return EXIT_OK
 
@@ -77,7 +66,7 @@ def _quote(value: str) -> str:
 
 
 def cmd_config_show(args: argparse.Namespace) -> int:
-    cfg = _load(args)
+    cfg = load(args)
     out = [f"# main config: {cfg.paths.main_conf}"]
     for f in fields(cfg.values):
         if f.name != "extra":
@@ -94,9 +83,22 @@ def cmd_config_show(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _no_args(p: argparse.ArgumentParser) -> None:
+    pass
+
+
+#: (group, action) -> handler. Tests may add entries.
 IMPLEMENTED = {
     ("config", "validate"): cmd_config_validate,
     ("config", "show"): cmd_config_show,
+    **{key: handler for key, (_, handler) in read.COMMANDS.items()},
+}
+
+#: (group, action) -> function adding that command's arguments.
+ARGUMENTS = {
+    ("config", "validate"): _no_args,
+    ("config", "show"): _no_args,
+    **{key: adder for key, (adder, _) in read.COMMANDS.items()},
 }
 
 
@@ -109,6 +111,15 @@ def _not_implemented(name: str):
 
 # ------------------------------------------------------------------ parser
 
+def _add_help(p: argparse.ArgumentParser) -> None:
+    """-?/--help everywhere (the legacy scripts used -?); -h too unless the
+    command uses -h for something else (user show: human-readable)."""
+    opts = ["-?", "--help"]
+    if "-h" not in p._option_string_actions:
+        opts.insert(0, "-h")
+    p.add_argument(*opts, action="help", help="show this help message and exit")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROG, description="Manage Samba/POSIX users and groups stored in LDAP.")
@@ -120,15 +131,19 @@ def build_parser() -> argparse.ArgumentParser:
     groups: dict[str, argparse._SubParsersAction] = {}
     for group, action, help_text in COMMANDS:
         if group is None:
-            sub = top.add_parser(action, help=help_text, description=help_text)
+            sub = top.add_parser(action, help=help_text, description=help_text, add_help=False)
             name = action
         else:
             if group not in groups:
                 gp = top.add_parser(group, help=GROUP_HELP[group], description=GROUP_HELP[group])
                 groups[group] = gp.add_subparsers(dest="action", metavar="ACTION", required=True)
-            sub = groups[group].add_parser(action, help=help_text, description=help_text)
+            sub = groups[group].add_parser(action, help=help_text, description=help_text,
+                                           add_help=False)
             name = f"{group} {action}"
         handler = IMPLEMENTED.get((group, action))
+        if handler is not None:
+            ARGUMENTS.get((group, action), _no_args)(sub)
+        _add_help(sub)
         sub.set_defaults(func=handler or _not_implemented(name), implemented=handler is not None)
     return parser
 
@@ -148,9 +163,9 @@ def main(argv: list[str] | None = None) -> int:
     except (ConfigError, ConfigParseError) as exc:
         print(f"{PROG}: config error: {exc}", file=sys.stderr)
         return EXIT_CONFIG
-    except (OSError, UnicodeDecodeError) as exc:
-        print(f"{PROG}: cannot read configuration: {exc}", file=sys.stderr)
-        return EXIT_CONFIG
     except LdapError as exc:
         print(f"{PROG}: LDAP error: {exc}", file=sys.stderr)
+        return EXIT_LDAP
+    except ModelError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
         return EXIT_LDAP

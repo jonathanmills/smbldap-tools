@@ -14,27 +14,6 @@ NL = chr(10)
 BS = chr(92)
 
 
-@pytest.fixture
-def conf(tmp_path, monkeypatch):
-    for var in ("SMBLDAP_CONF", "SMBLDAP_BIND_CONF", "SMBLDAP_MASTER_DN",
-                "SMBLDAP_MASTER_PW", "SMBLDAP_SLAVE_DN", "SMBLDAP_SLAVE_PW"):
-        monkeypatch.delenv(var, raising=False)
-    main_conf = tmp_path / "smbldap.conf"
-    main_conf.write_text(NL.join([
-        'suffix="dc=example,dc=com"',
-        'SID="S-1-5-21-2252255531-4061614174-2474224977"',
-        'usersdn="ou=Users,${suffix}"',
-        'groupsdn="ou=Groups"',
-        'userGecos="Quote ' + BS + '" and dollar ' + BS + '$x"',
-    ]) + NL)
-    bind = tmp_path / "smbldap_bind.conf"
-    bind.write_text(NL.join(['masterDN="cn=Manager,dc=example,dc=com"',
-                             'masterPw="t0pS3cret"']) + NL)
-    bind.chmod(0o600)
-    monkeypatch.setenv("SMBLDAP_CONF", str(main_conf))
-    return main_conf
-
-
 def test_version(capsys):
     assert main(["--version"]) == 0
     assert __version__ in capsys.readouterr().out
@@ -99,7 +78,7 @@ def test_implemented_commands_reject_unknown_args(conf, capsys):
 
 
 @pytest.mark.parametrize("group, action", [(g, a) for g, a, _ in COMMANDS
-                                           if g != "config"])
+                                           if (g, a) not in cli.IMPLEMENTED])
 def test_unimplemented_commands_exit_3(group, action, capsys):
     argv = [action] if group is None else [group, action]
     assert main(argv + ["-a", "someuser"]) == 3

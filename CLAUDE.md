@@ -66,16 +66,20 @@ To read the Perl reference implementation, use git history, e.g.
             schema.py       # SmbldapConfig dataclass, defaults, validation, interpolate()  (DONE)
             secrets.py      # bind credentials, redaction, 0600 warning  (DONE, tested)
             __init__.py     # load_config() public API  (DONE, tested)
-        ldap_client.py      # ldap3 wrapper: master/slave conns, STARTTLS/ldaps, scope  (mock-tested, untested vs server)
+        ldap_client.py      # ldap3 wrapper: Session (paged search, atomic swap), Entry, URI parsing,
+                            #   slave->master fallback, STARTTLS/ldaps  (mock-tested, untested vs server)
         samba.py            # NT/LM hashes (pure-Python MD4 fallback), SID/RID math  (DONE, tested)
         cli/
-            __init__.py     # argparse tree + main(); config validate/show implemented  (DONE, tested)
+            __init__.py     # argparse tree + main(); config validate/show  (DONE, tested)
+            common.py       # exit codes, load(), connect() (tests monkeypatch connect)
+            read.py         # user/group show/list, legacy output formats  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
-        models.py           # posixAccount/posixGroup/sambaSamAccount mapping, next uid/gid (TODO)
+        models.py           # Directory: lookups, filter escaping, uid/gid/RID allocation  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
-        unit/test_ldap_client.py, test_samba.py, test_cli.py
+        unit/conftest.py    # mock Samba domain via ldap3 MOCK_SYNC + config-file fixtures
+        unit/test_ldap_client.py, test_samba.py, test_cli.py, test_models.py, test_cli_read.py
 
 ## CRITICAL workflow convention — backslash mangling
 
@@ -96,8 +100,8 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **82 passed, 0 failed** (config layer, ldap_client with
-mocked ldap3, samba hashes/RIDs, CLI tree + shims).
+Current status: **134 passed, 0 failed** (config layer, ldap_client,
+samba hashes/RIDs, models, CLI tree + shims, read-only commands).
 
 Integration tests against a real slapd are planned but skipped unless
 `TEST_LDAP_URI` is set.
@@ -112,6 +116,19 @@ Integration tests against a real slapd are planned but skipped unless
   Deliberate deviation: passwords > 14 bytes get no LM hash instead of the
   Crypt::SmbHash truncation.
 
+- ID counters: uidNumber/gidNumber live in the sambaUnixIdPool entry
+  (sambaUnixIdPooldn, base scope); the value IS the next id. sambaNextRid
+  (sambaDomain entry) is the LATEST rid. Candidates already in use are
+  skipped (uid_is_free / gid_is_free / rid_is_free). We advance counters
+  with an atomic delete-old+add-new modify and retry on conflict (Perl did
+  a racy replace).
+- Legacy server config: bare host + masterPort/slavePort + ldapSSL; reads
+  fall back from slave to master (with slave creds) when they differ.
+- Perl interpolated names into filters unescaped; we always escape
+  (models.escape_filter), allowing "*" only for list templates.
+- ldap3 MOCK_SYNC quirk: a failed delete+add modify is NOT atomic in the
+  mock (it applies the add). Test swap conflicts with a fake session.
+
 ## CLI conventions
 
 - Exit codes: 0 ok, 1 LDAP error (`ldap_client.LdapError`), 2 config/usage
@@ -121,10 +138,18 @@ Integration tests against a real slapd are planned but skipped unless
   legacy shim invocations never crash. Implemented commands reject unknown
   arguments.
 - Global option `-c/--config FILE` overrides SMBLDAP_CONF.
+- Adding a command: write add_<x>_args(parser) + cmd_<x>(args) and register
+  it in a COMMANDS dict (see cli/read.py); handlers get LDAP via
+  common.connect(cfg, write=...) and wrap it in models.Directory.
+- Every subcommand accepts -?/--help; -h too unless the command uses -h
+  itself (user show -h = human-readable, as in smbldap-usershow).
+- Output deviations from Perl are listed in README.md; keep that list current.
 
 ## Next steps
 
-1. models.py: entry mapping, next uid/gid/RID allocation (sambaUnixIdPool,
-   sambaNextRid), then implement `user show/list` and `group show/list`
-   (read-only, slave connection) before any write operations.
-2. Integration tests against slapd, skipped unless TEST_LDAP_URI is set.
+1. Write operations, simplest first: `group add/del/mod`, then
+   `user add/del/mod`, `passwd`, `populate`, `user info`. Each needs: Perl
+   option parity (read the .pl from git history), master connection,
+   models helpers for building entries.
+2. Integration tests against slapd, skipped unless TEST_LDAP_URI is set
+   (the mock does not check schema, ACLs or modify atomicity).

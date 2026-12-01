@@ -3,17 +3,26 @@
 # Licensed under GPL-2.0-or-later; see COPYING.
 
 """Thin ldap3 wrapper. All LDAP access in smbldap-tools goes through here,
-so the backend could be swapped without touching command logic."""
+so the backend could be swapped without touching command logic.
+
+Callers only see LdapClient, Session, Entry and LdapError; nothing outside
+this module imports ldap3.
+"""
 from __future__ import annotations
 
+import logging
 import ssl
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from ldap3 import (ALL, AUTO_BIND_NO_TLS, AUTO_BIND_TLS_BEFORE_BIND, BASE, LEVEL,
-                   SUBTREE, Connection, Server, Tls)
+                   MODIFY_ADD, MODIFY_DELETE, SUBTREE, Connection, Server, Tls)
 from ldap3.core.exceptions import LDAPException
 
 from .config import Config
 from .config.secrets import SecretStr
+
+log = logging.getLogger(__name__)
 
 #: Base class of every error the LDAP backend raises; callers catch this
 #: instead of importing the backend library themselves.
@@ -26,14 +35,144 @@ _VERIFY_MAP = {
 }
 _SCOPE_MAP = {"base": BASE, "one": LEVEL, "sub": SUBTREE}
 
+# LDAP result codes (RFC 4511) that callers care about.
+RC_SUCCESS = 0
+RC_SIZE_LIMIT_EXCEEDED = 4
+RC_NO_SUCH_ATTRIBUTE = 16
+RC_NO_SUCH_OBJECT = 32
+RC_ATTRIBUTE_OR_VALUE_EXISTS = 20
+
+PAGE_SIZE = 500
+CONNECT_TIMEOUT = 60  # seconds, as in the Perl version
+
+
+def server_uri(value: str, port: str = "", ldaps: bool = False) -> str:
+    """Normalise masterLDAP/slaveLDAP. A full URI is used as given; a bare
+    host (legacy configs) becomes ldap[s]://host[:port] like the Perl code."""
+    if "://" in value:
+        return value
+    return f"{'ldaps' if ldaps else 'ldap'}://{value}" + (f":{port}" if port else "")
+
+
+def parse_uri(uri: str) -> tuple[str, str, int | None]:
+    """'ldap://host:389/' -> ('ldap', 'host', 389). The path (always '/' in
+    practice) is ignored; ldap3 would otherwise read '389/' as the port."""
+    parts = urlsplit(uri)
+    scheme = parts.scheme.lower()
+    if scheme not in ("ldap", "ldaps") or not parts.hostname:
+        raise LdapError(f"unsupported LDAP server URI: {uri!r}")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise LdapError(f"invalid port in LDAP server URI {uri!r}") from exc
+    return scheme, parts.hostname, port
+
+
+@dataclass(frozen=True)
+class Entry:
+    """A directory entry. Values are decoded as UTF-8; bytes that are not
+    valid UTF-8 survive as surrogate escapes (they fail str.isprintable())."""
+    dn: str
+    attrs: dict[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def values(self, name: str) -> tuple[str, ...]:
+        """All values of an attribute, matching the name case-insensitively."""
+        lname = name.lower()
+        for key, vals in self.attrs.items():
+            if key.lower() == lname:
+                return vals
+        return ()
+
+    def get(self, name: str) -> str | None:
+        vals = self.values(name)
+        return vals[0] if vals else None
+
+    def has_object_class(self, name: str) -> bool:
+        return name.lower() in {v.lower() for v in self.values("objectClass")}
+
+
+def _decode(raw: bytes) -> str:
+    return raw.decode("utf-8", errors="surrogateescape")
+
+
+class Session:
+    """One bound connection. Use as a context manager to unbind on exit."""
+
+    def __init__(self, conn: Connection, default_scope: str = "sub"):
+        self.conn = conn
+        self.default_scope = default_scope
+
+    def __enter__(self) -> "Session":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def close(self) -> None:
+        try:
+            self.conn.unbind()
+        except LDAPException:  # pragma: no cover - best effort on shutdown
+            pass
+
+    def _fail(self, what: str) -> LdapError:
+        r = self.conn.result or {}
+        detail = r.get("description") or "error"
+        if r.get("message"):
+            detail += f" ({r['message']})"
+        return LdapError(f"{what}: {detail}")
+
+    def search(self, base: str, filter: str, scope: str | None = None,
+               attrs: list[str] | None = None, missing_ok: bool = False) -> list[Entry]:
+        """Paged search. scope is base|one|sub (default: the configured scope);
+        attrs=None returns all user attributes. With missing_ok, a base DN
+        that does not exist yields [] instead of an error."""
+        response = self.conn.extend.standard.paged_search(
+            search_base=base, search_filter=filter,
+            search_scope=_SCOPE_MAP[scope or self.default_scope],
+            attributes=attrs or ["*"], paged_size=PAGE_SIZE, generator=False)
+        rc = (self.conn.result or {}).get("result", RC_SUCCESS)
+        if rc == RC_NO_SUCH_OBJECT and missing_ok:
+            return []
+        if rc == RC_SIZE_LIMIT_EXCEEDED:
+            log.warning("size limit exceeded searching %s; results are incomplete", base)
+        elif rc != RC_SUCCESS:
+            raise self._fail(f"search {filter} under {base}")
+        return [
+            Entry(item["dn"], {k: tuple(_decode(v) for v in vals)
+                               for k, vals in item["raw_attributes"].items()})
+            for item in (response or []) if item.get("type") == "searchResEntry"
+        ]
+
+    def swap_value(self, dn: str, attr: str, old: str, new: str) -> bool:
+        """Atomically replace one value (delete old + add new in one modify).
+
+        Returns False if the old value was no longer there, i.e. somebody
+        else changed it first; the caller should re-read and retry.
+        """
+        ok = self.conn.modify(dn, {attr: [(MODIFY_DELETE, [old]), (MODIFY_ADD, [new])]})
+        if ok:
+            return True
+        rc = (self.conn.result or {}).get("result")
+        if rc in (RC_NO_SUCH_ATTRIBUTE, RC_ATTRIBUTE_OR_VALUE_EXISTS):
+            return False
+        raise self._fail(f"modify {attr} of {dn}")
+
 
 class LdapClient:
     def __init__(self, config: Config):
         self._cfg = config.values
         self._creds = config.bind
 
-    def _uses_starttls(self, uri: str) -> bool:
-        return self._cfg.ldapTLS == "1" and uri.lower().startswith("ldap://")
+    @property
+    def master_uri(self) -> str:
+        return server_uri(self._cfg.masterLDAP, self._cfg.masterPort, self._cfg.ldapSSL == "1")
+
+    @property
+    def slave_uri(self) -> str:
+        return server_uri(self._cfg.slaveLDAP, self._cfg.slavePort, self._cfg.ldapSSL == "1")
+
+    def _uses_starttls(self, scheme: str) -> bool:
+        return self._cfg.ldapTLS == "1" and scheme == "ldap"
 
     def _tls(self) -> Tls:
         return Tls(
@@ -44,22 +183,31 @@ class LdapClient:
         )
 
     def _server(self, uri: str) -> Server:
-        use_ssl = uri.lower().startswith("ldaps://")
-        tls = self._tls() if (use_ssl or self._uses_starttls(uri)) else None
-        return Server(uri, use_ssl=use_ssl, tls=tls, get_info=ALL)
+        scheme, host, port = parse_uri(uri)
+        use_ssl = scheme == "ldaps"
+        tls = self._tls() if (use_ssl or self._uses_starttls(scheme)) else None
+        return Server(host, port=port, use_ssl=use_ssl, tls=tls, get_info=ALL,
+                      connect_timeout=CONNECT_TIMEOUT)
 
-    def _connect(self, uri: str, dn: str, pw: SecretStr) -> Connection:
+    def _connect(self, uri: str, dn: str, pw: SecretStr) -> Session:
         # STARTTLS must happen before the bind, or credentials go out in clear.
-        auto_bind = AUTO_BIND_TLS_BEFORE_BIND if self._uses_starttls(uri) else AUTO_BIND_NO_TLS
-        return Connection(self._server(uri), user=dn, password=pw.reveal(),
-                          auto_bind=auto_bind)
+        starttls = self._uses_starttls(parse_uri(uri)[0])
+        conn = Connection(self._server(uri), user=dn, password=pw.reveal(),
+                          auto_bind=AUTO_BIND_TLS_BEFORE_BIND if starttls else AUTO_BIND_NO_TLS)
+        return Session(conn, self._cfg.scope)
 
-    def connect_master(self) -> Connection:  # write operations
-        return self._connect(self._cfg.masterLDAP, self._creds.master_dn, self._creds.master_pw)
+    def connect_master(self) -> Session:  # write operations
+        return self._connect(self.master_uri, self._creds.master_dn, self._creds.master_pw)
 
-    def connect_slave(self) -> Connection:   # read operations
-        return self._connect(self._cfg.slaveLDAP, self._creds.slave_dn, self._creds.slave_pw)
-
-    @property
-    def scope(self) -> str:
-        return _SCOPE_MAP[self._cfg.scope]
+    def connect_slave(self) -> Session:   # read operations
+        """Connect to the slave; if that fails and the master is a different
+        server, warn and fall back to the master (with the slave credentials),
+        as the Perl connect_ldap_slave did."""
+        try:
+            return self._connect(self.slave_uri, self._creds.slave_dn, self._creds.slave_pw)
+        except LdapError as exc:
+            if self.slave_uri == self.master_uri:
+                raise
+            log.warning("cannot use LDAP slave %s (%s); trying the master %s",
+                        self.slave_uri, exc, self.master_uri)
+            return self._connect(self.master_uri, self._creds.slave_dn, self._creds.slave_pw)

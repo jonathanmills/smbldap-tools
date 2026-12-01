@@ -94,6 +94,11 @@ class SmbldapConfig:
     sambaDomain: str = ""
     slaveLDAP: str = DEFAULTS["slaveLDAP"]
     masterLDAP: str = DEFAULTS["masterLDAP"]
+    # Legacy (pre-URI) form: bare host names in slaveLDAP/masterLDAP plus
+    # these ports, and ldapSSL="1" for ldaps.
+    slavePort: str = ""
+    masterPort: str = ""
+    ldapSSL: str = "0"
     ldapTLS: str = DEFAULTS["ldapTLS"]
     verify: str = DEFAULTS["verify"]
     cafile: str = ""
@@ -155,6 +160,12 @@ class SmbldapConfig:
             raise ConfigError(f"verify must be none|optional|require, got {cfg.verify!r}")
         if cfg.ldapTLS not in {"0", "1"}:
             raise ConfigError(f"ldapTLS must be 0 or 1, got {cfg.ldapTLS!r}")
+        if cfg.ldapSSL not in {"0", "1", ""}:
+            raise ConfigError(f"ldapSSL must be 0 or 1, got {cfg.ldapSSL!r}")
+        for key in ("slavePort", "masterPort"):
+            port = getattr(cfg, key)
+            if port and not (port.isdigit() and 0 < int(port) < 65536):
+                raise ConfigError(f"{key} must be a TCP port number, got {port!r}")
         if cfg.scope not in {"base", "one", "sub"}:
             raise ConfigError(f"scope must be base|one|sub, got {cfg.scope!r}")
         for f in DN_FIELDS:
