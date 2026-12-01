@@ -7,7 +7,8 @@
 As root: the admin bind from smbldap_bind.conf, any user, optional -p
 (password from stdin). As a normal user: only your own password; you are
 asked for the current one and the change is made with your own bind
-(uid=<you>,<usersdn>, as in the Perl version), so the server's ACLs decide.
+(your DN is looked up anonymously, falling back to uid=<you>,<usersdn>),
+so the server's ACLs decide.
 """
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ import sys
 import time
 
 from ..ldap_client import LdapError
-from ..models import Directory, ModelError, escape_rdn_value
+from ..models import Directory, ModelError
 from ..passwords import password_plan, run_smbpasswd
 from . import common
 
@@ -67,7 +68,7 @@ def cmd_passwd(args: argparse.Namespace) -> int:
     else:
         print("Identity validation...")
         old = getpass.getpass("Enter your UNIX password: ")
-        dn = f"uid={escape_rdn_value(user)},{cfg.values.usersdn}"
+        dn = common.own_dn(cfg, user)
         try:
             session = common.connect_as(cfg, dn, old)
         except LdapError:

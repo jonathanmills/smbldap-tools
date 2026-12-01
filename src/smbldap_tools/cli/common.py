@@ -63,3 +63,24 @@ def current_login() -> str:
 def connect_as(cfg: Config, dn: str, password: str) -> Session:
     """Bound session on the master as `dn` (tests replace this too)."""
     return LdapClient(cfg).connect_as(dn, password)
+
+
+def connect_anonymous(cfg: Config) -> Session:
+    """Anonymous session (tests replace this)."""
+    return LdapClient(cfg).connect_anonymous()
+
+
+def own_dn(cfg: Config, user: str) -> str:
+    """The DN a normal user binds as: looked up anonymously, as Perl's
+    smbldap-userinfo did, so accounts below sub-OUs work; if anonymous
+    search is not allowed (or finds nothing), uid=<user>,<usersdn>."""
+    from ..ldap_client import LdapError
+    from ..models import Directory, ModelError, escape_rdn_value
+    try:
+        with connect_anonymous(cfg) as session:
+            entry = Directory(session, cfg.values).user(user)
+        if entry is not None:
+            return entry.dn
+    except (LdapError, ModelError):
+        pass
+    return f"uid={escape_rdn_value(user)},{cfg.values.usersdn}"

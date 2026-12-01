@@ -54,6 +54,7 @@ def as_alice(monkeypatch, mock_ldap):
             raise LdapError("invalidCredentials")
         return mock_ldap
     monkeypatch.setattr(common, "connect_as", connect_as)
+    monkeypatch.setattr(common, "connect_anonymous", lambda cfg: mock_ldap)
     return binds
 
 
@@ -189,3 +190,21 @@ def test_legacy_passwd_shim(mock_ldap, as_root, monkeypatch, capsys):
     monkeypatch.setattr("sys.stdin", io.StringIO("password" + NL))
     assert shims.passwd() == 0
     assert _user(mock_ldap, "bob").get("userPassword").startswith("{SSHA}")
+
+
+def test_own_dn_found_anonymously_in_sub_ou(mock_ldap, monkeypatch, conf):
+    from smbldap_tools.cli.common import load
+    import argparse
+    mock_ldap.add("ou=admin,ou=Users,dc=example,dc=com",
+                  {"objectClass": ["organizationalUnit"], "ou": "admin"})
+    mock_ldap.add("uid=dave,ou=admin,ou=Users,dc=example,dc=com",
+                  {"objectClass": ["posixAccount", "account"], "uid": "dave", "cn": "dave",
+                   "uidNumber": "1500", "gidNumber": "513", "homeDirectory": "/home/dave"})
+    monkeypatch.setattr(common, "connect_anonymous", lambda cfg: mock_ldap)
+    cfg = load(argparse.Namespace(config=None), require_bind=False)
+    assert common.own_dn(cfg, "dave") == "uid=dave,ou=admin,ou=Users,dc=example,dc=com"
+
+    def refused(cfg):
+        raise LdapError("anonymous bind refused")
+    monkeypatch.setattr(common, "connect_anonymous", refused)
+    assert common.own_dn(cfg, "dave") == "uid=dave,ou=Users,dc=example,dc=com"

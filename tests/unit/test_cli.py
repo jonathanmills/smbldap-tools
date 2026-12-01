@@ -77,12 +77,15 @@ def test_implemented_commands_reject_unknown_args(conf, capsys):
     assert "unrecognized arguments" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("group, action", [(g, a) for g, a, _ in COMMANDS
-                                           if (g, a) not in cli.IMPLEMENTED])
-def test_unimplemented_commands_exit_3(group, action, capsys):
-    argv = [action] if group is None else [group, action]
-    assert main(argv + ["-a", "someuser"]) == 3
-    assert "not implemented yet" in capsys.readouterr().err
+def test_every_command_is_implemented():
+    assert {(g, a) for g, a, _ in COMMANDS} == set(cli.IMPLEMENTED)
+
+
+def test_not_implemented_handler_exits_3(monkeypatch, capsys):
+    # the mechanism stays for future commands
+    monkeypatch.delitem(cli.IMPLEMENTED, ("user", "info"))
+    assert main(["user", "info", "-x", "anything"]) == 3
+    assert "'user info' is not implemented yet" in capsys.readouterr().err
 
 
 def test_ldap_errors_exit_1(monkeypatch, capsys):

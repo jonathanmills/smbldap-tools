@@ -19,7 +19,7 @@ from ..config import ConfigError, ConfigParseError
 from ..ldap_client import LdapError
 from ..models import ModelError
 from ..passwords import PasswordError
-from . import passwd, populate, read, write
+from . import passwd, populate, read, userinfo, write
 from .common import (EXIT_CONFIG, EXIT_LDAP, EXIT_NOT_IMPLEMENTED, EXIT_OK,  # noqa: F401
                      PROG, load)
 
@@ -88,7 +88,7 @@ def _no_args(p: argparse.ArgumentParser) -> None:
 
 #: Commands implemented in the read/write/passwd modules: key -> (adder, handler).
 _MODULE_COMMANDS = {**read.COMMANDS, **write.COMMANDS, **passwd.COMMANDS,
-                    **populate.COMMANDS}
+                    **populate.COMMANDS, **userinfo.COMMANDS}
 
 #: (group, action) -> handler. Tests may add entries.
 IMPLEMENTED = {

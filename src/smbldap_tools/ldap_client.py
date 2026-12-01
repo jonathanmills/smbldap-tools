@@ -270,6 +270,13 @@ class LdapClient:
                           auto_bind=AUTO_BIND_TLS_BEFORE_BIND if starttls else AUTO_BIND_NO_TLS)
         return Session(conn, self._cfg.scope)
 
+    def connect_anonymous(self) -> Session:
+        """Anonymous bind on the slave (used to find a user's own DN)."""
+        conn = Connection(self._server(self.slave_uri), auto_bind=(
+            AUTO_BIND_TLS_BEFORE_BIND if self._uses_starttls(parse_uri(self.slave_uri)[0])
+            else AUTO_BIND_NO_TLS))
+        return Session(conn, self._cfg.scope)
+
     def connect_as(self, dn: str, password: str, master: bool = True) -> Session:
         """Bind as an arbitrary DN (e.g. a user changing their own password)."""
         uri = self.master_uri if master else self.slave_uri

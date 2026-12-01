@@ -12,7 +12,9 @@ contributors, which is no longer maintained. Existing configuration files
 
 ## Status
 
-**Work in progress. Not yet a drop-in replacement for the Perl tools.**
+**All commands of the Perl tools are implemented. They are tested against
+an in-memory LDAP server, not yet against a real slapd; try them on a test
+directory before using them in production.**
 
 | Area | State |
 |---|---|
@@ -23,8 +25,7 @@ contributors, which is no longer maintained. Existing configuration files
 | LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
 | `user show`, `user list`, `group show`, `group list` | done |
 | `group add`, `group del`, `group mod` | done |
-| `user add`, `user del`, `user mod`, `passwd`, `populate` | done |
-| `user info` | not implemented yet (exit code 3) |
+| `user add`, `user del`, `user mod`, `user info`, `passwd`, `populate` | done |
 
 ## Installation
 
@@ -159,9 +160,11 @@ Differences:
   of "Internal error"; `-s` and `-u` together are a usage error.
 - Empty new passwords are refused. A normal user giving `-p` gets an error
   (it was silently ignored).
-- As before, a normal user can change only their own password, binding as
-  `uid=<login>,<usersdn>`; accounts in a sub-OU (`user add -o`) cannot use
-  this yet. They do not need to be able to read `smbldap_bind.conf`.
+- As before, a normal user can change only their own password. Their DN is
+  looked up with an anonymous search (as `smbldap-userinfo` did), so
+  accounts in sub-OUs work; if anonymous search is refused,
+  `uid=<login>,<usersdn>` is used. They do not need to be able to read
+  `smbldap_bind.conf`.
 
 `user mod` (`smbldap-usermod`) accepts all the old short and long options.
 Differences:
@@ -209,6 +212,20 @@ creates the same tree as before. Differences:
 - `-e` (export) works without `smbldap_bind.conf` and never connects.
 - LDIF import (`-i`) supports plain add records (base64 values, folded
   lines, comments); change records and `:<` URL values are rejected.
+
+`user info` (`smbldap-userinfo`, options `-f -r -w -h -o -s -l -v`; note
+`-h` is the home phone, help is `-?`) differences:
+
+- Attributes are only written when they change. The old script rebuilt
+  cn/sn/givenName from the gecos name on every run, so changing just a
+  phone number on an account with the default gecos "System User" renamed
+  the person to "System User".
+- A normal user may only pick a shell listed in `/etc/shells` (as `chsh`);
+  root may set any absolute path. Invalid shells are errors (the old script
+  silently kept the old shell or used `/bin/sh`).
+- Text after the fourth comma of gecos is kept in "other" (it was
+  dropped), and the list (`-l`) shows it.
+- Exit code 2 for a comma in a field (it was 6).
 
 ### Exit codes
 

@@ -76,6 +76,7 @@ To read the Perl reference implementation, use git history, e.g.
             write.py        # group add/del/mod, user add/del/mod  (DONE, tested)
             passwd.py       # passwd (root and self-service modes)  (DONE, tested)
             populate.py     # populate (built-in tree, LDIF import/export)  (DONE, tested)
+            userinfo.py     # user info (chfn/chsh-like, root and self-service)  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
         models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
         accounts.py         # user/computer creation (useradd logic), home dir creation  (DONE, tested)
@@ -83,6 +84,7 @@ To read the Perl reference implementation, use git history, e.g.
         usermod.py          # plan_user_mod (all checks) + apply_user_mod (writes)  (DONE, tested)
         populate.py         # build_entries / apply_entries (smbldap-populate)  (DONE, tested)
         ldif.py             # minimal LDIF parse/dump (add records)  (DONE, tested)
+        userinfo.py         # gecos fields, update plan, -l formatting  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
@@ -90,7 +92,7 @@ To read the Perl reference implementation, use git history, e.g.
         unit/test_ldap_client.py, test_samba.py, test_cli.py, test_models.py, test_cli_read.py,
         unit/test_models_groups.py, test_cli_write.py, test_cli_userdel.py,
         unit/test_accounts.py, test_cli_useradd.py, test_passwords.py, test_cli_passwd.py,
-        unit/test_usermod.py, test_cli_usermod.py, test_populate.py
+        unit/test_usermod.py, test_cli_usermod.py, test_populate.py, test_userinfo.py
 
 ## CRITICAL workflow convention — backslash mangling
 
@@ -111,9 +113,8 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **359 passed, 0 failed** (config layer, ldap_client,
-samba hashes/RIDs, models, CLI tree + shims, read commands, group writes,
-user add/del/mod, passwd, populate).
+Current status: **376 passed, 0 failed**. Every command of the Perl tools
+is implemented (tested against ldap3's mock server only).
 
 Integration tests against a real slapd are planned but skipped unless
 `TEST_LDAP_URI` is set.
@@ -169,7 +170,8 @@ Integration tests against a real slapd are planned but skipped unless
 - user add -P calls main(["passwd", (-B), (-p), user]) after creating the
   account (Perl exec'd smbldap-passwd the same way).
 - Non-root commands: load(args, require_bind=False) gives cfg.bind None;
-  bind as the user via common.connect_as. Root check: common.is_root();
+  find the user's DN with common.own_dn (anonymous search, fallback
+  uid=<user>,<usersdn>) and bind via common.connect_as. Root check: common.is_root();
   tests patch it and common.current_login.
 - Python 3.13 has no crypt module: passwords.crypt() calls libcrypt via
   ctypes; "*0"/"*1" results mean a rejected salt.
@@ -196,13 +198,13 @@ Integration tests against a real slapd are planned but skipped unless
 
 ## Next steps
 
-1. `user info` (smbldap-userinfo.pl; self-service like passwd). New
-   commands follow the pattern: a module that validates everything first,
-   then a thin CLI handler registered via a COMMANDS dict.
+1. Integration tests against a real slapd (schema, ACLs, modify atomicity,
+   STARTTLS), skipped unless TEST_LDAP_URI is set. Highest value now: the
+   mock does not check schemas, so e.g. object class / attribute mismatches
+   would only show up there.
 2. Perl read some settings from smb.conf as a fallback (get_parameter in
    smbldap_tools.pl: suffix, usersdn, idmapdn, sambaDomain, SID via
    `net getlocalsid`). Not ported; decide with the user.
 3. The Perl migration scripts (doc/migration_scripts) were deleted; decide
    with the user whether to port them.
-4. Integration tests against slapd, skipped unless TEST_LDAP_URI is set
-   (the mock does not check schema, ACLs or modify atomicity).
+4. Packaging: man pages / shell completion, a release (version, ChangeLog).
