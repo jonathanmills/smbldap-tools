@@ -141,6 +141,30 @@ Integration test layout (tests/integration/):
 - Findings so far: ldap3 cannot verify certificates by IP SAN (use a DNS
   name with verify=require); everything else matched the mock-based tests.
 
+## Packaging facts (verified; keep)
+
+- Python floor stays 3.10 (user decision, 2026-12). EL9's system python3 is
+  3.9, so the EL9 RPM uses python3_pkgversion 3.12. EL9 has no python3.12
+  ldap3/pyasn1: their wheels are Source1/Source2 and are unzipped into
+  smbldap_tools/_vendor (appended to sys.path in __init__.py, so system
+  copies win). %pyproject_buildrequires -R there (runtime deps not BRs),
+  and __requires_exclude drops the generated python3.12dist(ldap3) dep.
+- pyproject.toml must build with setuptools 61-84+: EL9/Ubuntu 24.04/
+  Debian 12 ship 66-68 (no PEP 639 `license = "..."`), while setuptools
+  >= 77 deprecates the table form (error after 2027-02-18). So there is no
+  `license` key; COPYING is picked up automatically, and the spec/debian
+  copyright carry the SPDX license. cryptography floor is 3.4 (Debian 12
+  has 38; samba.py handles the pre-`decrepit` TripleDES location).
+- Dynamic build requirements on EL come in rounds (setuptools then asks
+  for wheel): build-in-container.sh loops rpmbuild -br / dnf builddep.
+- EL images ship curl-minimal: install /usr/bin/curl, never "curl".
+- os-release: Rocky/Alma/Oracle have ID_LIKE containing "fedora"; test ID.
+- Sandbox-only (cloud session): containers need --network host
+  (CONTAINER_RUN_ARGS), the proxy CA, and repos rewritten to
+  dl.rockylinux.org / dl.fedoraproject.org / https deb.debian.org (allowed
+  hosts of the "smbldap-tools" cloud environment); done with local wrapper
+  images, never in the repo's scripts.
+
 ## Facts established from the Perl source (keep)
 
 - Config values: Perl read_parameter takes a quoted value from the first
@@ -225,30 +249,24 @@ Integration test layout (tests/integration/):
 
 ## Next steps
 
-1. Backlog item below (packaging).
-2. Possible integration-test extensions: run the same suite against
-   389-ds or a RHEL-family slapd image; ldaps:// (port 636).
+1. Possible next items: upgrade test from the distributions' Perl
+   smbldap-tools 0.9.x packages; man pages / shell completion; CI that runs
+   the container builds and integration tests; integration tests against
+   389-ds or a RHEL-family slapd; ldaps:// (port 636).
+2. Remaining backlog items below.
 
 ## Backlog (requested by the user; not started)
 
 - ~~SSSD as a first-class cache layer~~ -- DONE: caches.py, config key
   sss_cache (default /usr/sbin/sss_cache, automatic when installed, ""
   disables), targeted -u/-g invalidation, -E for populate/gid changes.
-- **Trivial native packaging: `make rpm`, `make srpm`, `make deb`.**
-  - RPM: a new spec file (not the deleted Perl smbldap-tools.spec) that
-    builds on current Enterprise Linux (RHEL/Rocky/Alma/Oracle 8/9/10) and
-    Fedora with the modern Python macros (%pyproject_buildrequires,
-    %pyproject_wheel, %pyproject_install, %pyproject_save_files), correct
-    BuildRequires/Requires (python3-ldap3 -- EPEL on EL --,
-    python3-cryptography), License: GPL-2.0-or-later (SPDX), %license
-    COPYING, config files under /etc/smbldap-tools as %config(noreplace)
-    (bind file mode 0600). `make srpm` must produce an SRPM usable with
-    mock/koji/COPR.
-  - DEB: a debian/ directory for current Debian/Ubuntu using dh +
-    pybuild (pybuild-plugin-pyproject), Depends on python3-ldap3 and
-    python3-cryptography, conffiles for /etc/smbldap-tools.
-  - Both: version taken from one place (pyproject.toml / __version__),
-    install the legacy smbldap-* command names, man pages when they exist.
+- ~~Trivial native packaging~~ -- DONE: `make srpm/rpm/deb/dist`,
+  `make rpm-in-container` / `deb-in-container [IMAGE=...]`
+  (packaging/build-in-container.sh). Spec template
+  packaging/rpm/smbldap-tools.spec.in, Debian files in packaging/debian/
+  (copied to debian/ by make; changelog generated). Verified in containers:
+  Rocky 9 + 10, Fedora 45, Debian 12 + 13, Ubuntu 24.04 (build, %check /
+  pybuild unit tests, clean install, smoke run).
   - Further, not yet scheduled: smb.conf fallback for settings (Perl
     get_parameter / `net getlocalsid`); porting the migration scripts;
     man pages and shell completion.

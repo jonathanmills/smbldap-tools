@@ -1,0 +1,29 @@
+Source: smbldap-tools
+Section: admin
+Priority: optional
+Maintainer: @PACKAGER@
+Build-Depends: debhelper-compat (= 13),
+               dh-python,
+               pybuild-plugin-pyproject,
+               python3-all,
+               python3-setuptools (>= 61),
+               python3-ldap3,
+               python3-cryptography,
+               python3-pytest
+Standards-Version: 4.6.2
+Homepage: https://github.com/jonathanmills/smbldap-tools
+Rules-Requires-Root: no
+
+Package: smbldap-tools
+Architecture: all
+Depends: ${python3:Depends}, ${misc:Depends}
+Suggests: sssd-tools | nscd, slapd
+Description: manage Samba and POSIX users and groups stored in LDAP
+ Command-line tools that manage Samba and POSIX users and groups stored in
+ an LDAP directory: user and group add/del/mod/show/list, passwords (Unix
+ and Samba hashes), self-service user information, and the initial
+ population of a Samba domain.
+ .
+ A Python 3 rewrite of the IDEALX smbldap-tools (Perl); existing
+ /etc/smbldap-tools configuration files keep working, and the old
+ smbldap-* command names are installed as well.

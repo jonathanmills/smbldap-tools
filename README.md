@@ -35,6 +35,51 @@ Requires Python 3.10 or later.
 pip install .
 ```
 
+### Building packages
+
+```bash
+make rpm-in-container                               # Rocky/RHEL 9 RPM + SRPM
+make rpm-in-container IMAGE=docker.io/rockylinux/rockylinux:10
+make rpm-in-container IMAGE=registry.fedoraproject.org/fedora:latest
+make deb-in-container                               # Ubuntu 24.04 .deb
+make deb-in-container IMAGE=docker.io/library/debian:12
+```
+
+These build inside a container of the target distribution with podman or
+docker (Podman Desktop on macOS works) and leave the packages in
+`dist/<image>/`. On a Fedora/EL or Debian/Ubuntu machine with the build
+dependencies installed, `make srpm`, `make rpm` and `make deb` build
+natively; `make dist` makes the source tarball. Set `PACKAGER="Name
+<email>"` for the package changelog entry. The version comes only from
+`src/smbldap_tools/__init__.py`.
+
+Verified targets (built, unit tests passing in the package build, installed
+and run in a clean container):
+
+| Distribution | Python | ldap3 / cryptography from |
+|---|---|---|
+| RHEL/Rocky/Alma/Oracle 9 | python3.12 (AppStream) | ldap3 + pyasn1 bundled in the RPM; python3.12-cryptography (AppStream) |
+| RHEL/Rocky/Alma/Oracle 10 | 3.12 | EPEL 10 (python3-ldap3); BaseOS |
+| Fedora 45 | 3.15 | Fedora |
+| Debian 12 / 13 | 3.11 / 3.13 | Debian |
+| Ubuntu 24.04 | 3.12 | Ubuntu |
+
+Notes:
+
+- EL9's system Python is 3.9, so the EL9 RPM is built for EL9's
+  `python3.12`. ldap3 and pyasn1 are not packaged for it, so their upstream
+  wheels (pure Python, LGPL-3.0-or-later and BSD-2-Clause) are bundled
+  (`Provides: bundled(...)`) in a private directory that is only used when
+  no system copy is installed. The SRPM always carries the two wheels.
+- On EL10, enable EPEL before installing the RPM (`python3-ldap3`).
+- Building on EL needs the CRB repository (pyproject-rpm-macros, pytest);
+  the container build enables it.
+- `/etc/smbldap-tools/smbldap.conf` and `smbldap_bind.conf` (mode 0600) are
+  installed as configuration files that upgrades do not overwrite. The
+  packages are named `smbldap-tools` and version 2.0.0, so they upgrade the
+  Perl `smbldap-tools` 0.9.x packages of these distributions in place
+  (not yet tested).
+
 Dependencies: [`ldap3`](https://pypi.org/project/ldap3/) and
 [`cryptography`](https://pypi.org/project/cryptography/).
 

@@ -1,0 +1,5 @@
+smbldap-tools (@VERSION@) unstable; urgency=medium
+
+  * Package version @VERSION@ (see the ChangeLog file for details).
+
+ -- @PACKAGER@  @DATE@

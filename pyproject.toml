@@ -1,17 +1,20 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "smbldap-tools"
-version = "2.0.0"
+dynamic = ["version"]
 description = "Manage Samba/LDAP users and groups from the CLI (Python port of smbldap-tools)"
 readme = "README.md"
 requires-python = ">=3.10"
-license = "GPL-2.0-or-later"
-license-files = ["COPYING"]
+# License: GPL-2.0-or-later (see COPYING, which setuptools includes as the
+# license file automatically). Not declared here on purpose: the PEP 639
+# `license = "..."` form needs setuptools >= 77 and the older table form is
+# deprecated there, while EL9, Debian 12 and Ubuntu 24.04 ship setuptools
+# 66-68. The RPM and Debian packaging declare the SPDX license instead.
 authors = [{ name = "IDEALX and contributors (original smbldap-tools)" }]
-dependencies = ["ldap3>=2.9", "cryptography>=41"]
+dependencies = ["ldap3>=2.9", "cryptography>=3.4"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -32,6 +35,9 @@ smbldap-groupshow = "smbldap_tools.cli.shims:groupshow"
 smbldap-grouplist = "smbldap_tools.cli.shims:grouplist"
 smbldap-populate = "smbldap_tools.cli.shims:populate"
 smbldap-passwd   = "smbldap_tools.cli.shims:passwd"
+
+[tool.setuptools.dynamic]
+version = { attr = "smbldap_tools.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
