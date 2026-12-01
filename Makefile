@@ -1,0 +1,113 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+#
+# Run `make` (or `make help`) for the list of targets.
+#
+# The version comes from src/smbldap_tools/__init__.py (__version__) only.
+# Use the Python environment that has smbldap-tools installed for the test
+# targets, e.g. python3 -m venv .venv && . .venv/bin/activate &&
+# pip install -e '.[dev]', or pass PYTHON=/path/to/python.
+
+PYTHON ?= python3
+PACKAGER ?= smbldap-tools build <build@localhost>
+IMAGE ?=
+
+NAME := smbldap-tools
+VERSION := $(shell grep '^__version__' src/smbldap_tools/__init__.py | cut -d'"' -f2)
+BUILD := build
+DIST := dist
+TARBALL := $(BUILD)/$(NAME)-$(VERSION).tar.gz
+RPMTOP := $(CURDIR)/$(BUILD)/rpm
+DEBTREE := $(BUILD)/deb/$(NAME)-$(VERSION)
+DATE_RPM := $(shell LC_ALL=C date -u '+%a %b %d %Y')
+DATE_DEB := $(shell LC_ALL=C date -u -R 2>/dev/null)
+# Bundled into the EL9 RPM only (see packaging/rpm/smbldap-tools.spec.in)
+LDAP3_WHL := ldap3-2.9.1-py2.py3-none-any.whl
+PYASN1_WHL := pyasn1-0.6.5-py3-none-any.whl
+LDAP3_URL := https://files.pythonhosted.org/packages/py2.py3/l/ldap3/$(LDAP3_WHL)
+PYASN1_URL := https://files.pythonhosted.org/packages/py3/p/pyasn1/$(PYASN1_WHL)
+
+.PHONY: help test test-unit test-integration dist tarball spec rpm-sources srpm rpm
+.PHONY: deb-source-tree deb rpm-in-container deb-in-container clean
+
+help:
+	@echo 'smbldap-tools $(VERSION)'
+	@echo '  make test                unit tests'
+	@echo '  make test-integration    integration tests against a slapd container (podman/docker)'
+	@echo '  make dist                source tarball in dist/'
+	@echo '  make srpm                source RPM in dist/ (needs rpmbuild, curl)'
+	@echo '  make rpm                 binary RPM in dist/ (on Fedora/EL with the build deps)'
+	@echo '  make deb                 .deb in dist/ (on Debian/Ubuntu with the build deps)'
+	@echo '  make rpm-in-container [IMAGE=...]   RPMs built in a container (default Rocky 9)'
+	@echo '  make deb-in-container [IMAGE=...]   .debs built in a container (default Ubuntu 24.04)'
+	@echo '  make clean'
+	@echo 'Variables: PYTHON, PACKAGER ("Name <email>" for package changelogs), IMAGE'
+
+test: test-unit
+
+test-unit:
+	$(PYTHON) -m pytest -q tests/unit
+
+test-integration:
+	PYTHON=$(PYTHON) sh tests/integration/run-tests.sh -q
+
+# ---------------------------------------------------------------- tarball
+
+dist: tarball
+	mkdir -p $(DIST) && cp $(TARBALL) $(DIST)/
+
+# Files: git-tracked and untracked-but-not-ignored ones in a checkout,
+# everything except build output otherwise (e.g. inside a container).
+tarball:
+	rm -rf $(BUILD)/stage && mkdir -p $(BUILD)/stage/$(NAME)-$(VERSION)
+	if [ -d .git ] && command -v git >/dev/null 2>&1; then git ls-files -co --exclude-standard; else find . -type f ! -path './.git/*' ! -path './.venv/*' ! -path './$(BUILD)/*' ! -path './$(DIST)/*' ! -path '*/__pycache__/*' ! -path '*.egg-info/*' ! -name '*.pyc'; fi | while read -r f; do if [ -f "$$f" ]; then echo "$$f"; fi; done > $(BUILD)/filelist
+	tar -cf - -T $(BUILD)/filelist | tar -xf - -C $(BUILD)/stage/$(NAME)-$(VERSION)
+	tar -czf $(TARBALL) -C $(BUILD)/stage $(NAME)-$(VERSION)
+	@echo 'created $(TARBALL)'
+
+# -------------------------------------------------------------------- RPM
+
+spec:
+	mkdir -p $(RPMTOP)/SPECS $(RPMTOP)/SOURCES
+	sed -e 's|@VERSION@|$(VERSION)|g' -e 's|@DATE@|$(DATE_RPM)|g' -e 's|@PACKAGER@|$(PACKAGER)|g' packaging/rpm/smbldap-tools.spec.in > $(RPMTOP)/SPECS/smbldap-tools.spec
+
+rpm-sources: tarball spec
+	cp $(TARBALL) $(RPMTOP)/SOURCES/
+	test -f $(RPMTOP)/SOURCES/$(LDAP3_WHL) || curl -fsSL -o $(RPMTOP)/SOURCES/$(LDAP3_WHL) $(LDAP3_URL)
+	test -f $(RPMTOP)/SOURCES/$(PYASN1_WHL) || curl -fsSL -o $(RPMTOP)/SOURCES/$(PYASN1_WHL) $(PYASN1_URL)
+
+srpm: rpm-sources
+	rm -f $(RPMTOP)/SRPMS/*.src.rpm
+	rpmbuild -bs --define '_topdir $(RPMTOP)' $(RPMTOP)/SPECS/smbldap-tools.spec
+	mkdir -p $(DIST) && cp $(RPMTOP)/SRPMS/$(NAME)-$(VERSION)-*.src.rpm $(DIST)/
+
+rpm: srpm
+	rm -rf $(RPMTOP)/RPMS
+	rpmbuild --rebuild --define '_topdir $(RPMTOP)' $(RPMTOP)/SRPMS/$(NAME)-$(VERSION)-*.src.rpm
+	cp $(RPMTOP)/RPMS/noarch/$(NAME)-$(VERSION)-*.rpm $(DIST)/
+
+# -------------------------------------------------------------------- DEB
+
+deb-source-tree: tarball
+	rm -rf $(BUILD)/deb && mkdir -p $(BUILD)/deb
+	tar -xzf $(TARBALL) -C $(BUILD)/deb
+	cp -R packaging/debian $(DEBTREE)/debian
+	rm -f $(DEBTREE)/debian/changelog.in
+	sed -e 's|@VERSION@|$(VERSION)|g' -e 's|@DATE@|$(DATE_DEB)|g' -e 's|@PACKAGER@|$(PACKAGER)|g' packaging/debian/changelog.in > $(DEBTREE)/debian/changelog
+	sed -e 's|@PACKAGER@|$(PACKAGER)|g' packaging/debian/control > $(DEBTREE)/debian/control
+
+deb: deb-source-tree
+	cd $(DEBTREE) && dpkg-buildpackage -us -uc -b
+	mkdir -p $(DIST) && cp $(BUILD)/deb/*.deb $(DIST)/
+
+# ---------------------------------------------------- builds in containers
+
+rpm-in-container:
+	sh packaging/build-in-container.sh rpm $(IMAGE)
+
+deb-in-container:
+	sh packaging/build-in-container.sh deb $(IMAGE)
+
+clean:
+	rm -rf $(BUILD) $(DIST)

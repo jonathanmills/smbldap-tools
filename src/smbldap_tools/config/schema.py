@@ -1,3 +1,7 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+
 """Typed config schema: legacy key renames, ${var} interpolation, defaults, validation."""
 from __future__ import annotations
 
@@ -48,18 +52,21 @@ DEFAULTS = {
     "smbpasswd": "/usr/bin/smbpasswd",
     "with_slappasswd": "0",
     "slappasswd": "/usr/sbin/slappasswd",
+    "nscd": "/usr/sbin/nscd",
+    "sss_cache": "/usr/sbin/sss_cache",
 }
+
+HASH_SCHEMES = ("CLEARTEXT", "CRYPT", "MD5", "SMD5", "SHA", "SSHA")
 
 DN_FIELDS = ("usersdn", "computersdn", "groupsdn", "idmapdn", "sambaUnixIdPooldn")
 
 _SID_RE = re.compile("^S-1-5-21(-" + D + "+){3}$")
-_VAR_RE = re.compile(
-    DOLLAR + BS + "{([A-Za-z_][A-Za-z0-9_]*)" + BS + "}|" + DOLLAR + "([A-Za-z_][A-Za-z0-9_]*)"
-)
+# Only ${name}, as in Perl's subst_configvar (a bare $name is left alone).
+_VAR_RE = re.compile(DOLLAR + BS + "{([A-Za-z_][A-Za-z0-9_]*)" + BS + "}")
 
 
 def interpolate(values: dict[str, str]) -> dict[str, str]:
-    """One pass of ${name}/$name substitution against config keys. Cycles are fatal."""
+    """${name} substitution against config keys. Cycles are fatal."""
     resolved: dict[str, str] = {}
 
     def resolve(name: str, stack: list[str]) -> str | None:
@@ -72,7 +79,7 @@ def interpolate(values: dict[str, str]) -> dict[str, str]:
             return None
         resolved[name] = _VAR_RE.sub(
             lambda m: (lambda r: r if r is not None else m.group(0))(
-                resolve(m.group(1) or m.group(2), stack + [name])
+                resolve(m.group(1), stack + [name])
             ),
             values[name],
         )
@@ -90,6 +97,11 @@ class SmbldapConfig:
     sambaDomain: str = ""
     slaveLDAP: str = DEFAULTS["slaveLDAP"]
     masterLDAP: str = DEFAULTS["masterLDAP"]
+    # Legacy (pre-URI) form: bare host names in slaveLDAP/masterLDAP plus
+    # these ports, and ldapSSL="1" for ldaps.
+    slavePort: str = ""
+    masterPort: str = ""
+    ldapSSL: str = "0"
     ldapTLS: str = DEFAULTS["ldapTLS"]
     verify: str = DEFAULTS["verify"]
     cafile: str = ""
@@ -123,6 +135,8 @@ class SmbldapConfig:
     smbpasswd: str = DEFAULTS["smbpasswd"]
     with_slappasswd: str = DEFAULTS["with_slappasswd"]
     slappasswd: str = DEFAULTS["slappasswd"]
+    nscd: str = DEFAULTS["nscd"]  # cache to invalidate after changes; "" disables
+    sss_cache: str = DEFAULTS["sss_cache"]  # SSSD cache tool; "" disables
     no_banner: str = ""
 
     @classmethod
@@ -134,6 +148,10 @@ class SmbldapConfig:
                 log.warning("deprecated config key %r, use %r", key, new_key)
                 key = new_key
             values[key] = value
+        # 0.8.4 and older: userHomePrefix="/home" meant userHome="/home/%U".
+        prefix = values.pop("userHomePrefix", None)
+        if prefix is not None and "userHome" not in values:
+            values["userHome"] = prefix.rstrip("/") + "/%U"
         values = interpolate(values)
 
         known = set(cls.__dataclass_fields__) - {"extra"}
@@ -151,10 +169,31 @@ class SmbldapConfig:
             raise ConfigError(f"verify must be none|optional|require, got {cfg.verify!r}")
         if cfg.ldapTLS not in {"0", "1"}:
             raise ConfigError(f"ldapTLS must be 0 or 1, got {cfg.ldapTLS!r}")
+        if cfg.hash_encrypt.lower() == "exop":
+            cfg.hash_encrypt = "exop"
+        elif cfg.hash_encrypt.upper() in HASH_SCHEMES:
+            cfg.hash_encrypt = cfg.hash_encrypt.upper()
+        else:
+            raise ConfigError(f"hash_encrypt must be one of {', '.join(HASH_SCHEMES)} "
+                              f"or exop, got {cfg.hash_encrypt!r}")
+        if cfg.ldapSSL not in {"0", "1", ""}:
+            raise ConfigError(f"ldapSSL must be 0 or 1, got {cfg.ldapSSL!r}")
+        for key in ("slavePort", "masterPort"):
+            port = getattr(cfg, key)
+            if port and not (port.isdigit() and 0 < int(port) < 65536):
+                raise ConfigError(f"{key} must be a TCP port number, got {port!r}")
         if cfg.scope not in {"base", "one", "sub"}:
             raise ConfigError(f"scope must be base|one|sub, got {cfg.scope!r}")
         for f in DN_FIELDS:
             dn = getattr(cfg, f)
             if dn and not dn.lower().endswith(cfg.suffix.lower()):
                 setattr(cfg, f, f"{dn},{cfg.suffix}")
+        # Perl: the ID pool defaults to the sambaDomain entry
+        if not cfg.sambaUnixIdPooldn and cfg.sambaDomain:
+            cfg.sambaUnixIdPooldn = cfg.sambaDomaindn
         return cfg
+
+    @property
+    def sambaDomaindn(self) -> str:
+        """DN of the sambaDomain entry (not a config key; Perl computed it too)."""
+        return f"sambaDomainName={self.sambaDomain},{self.suffix}" if self.sambaDomain else ""

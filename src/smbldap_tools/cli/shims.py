@@ -1,0 +1,38 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+
+"""Legacy command names (smbldap-useradd, ...) as thin argv translators.
+
+Each shim only prepends the subcommand path and calls cli.main(); there is
+no per-shim logic, so every operation has exactly one implementation.
+"""
+from __future__ import annotations
+
+import sys
+from typing import Callable
+
+from . import main
+
+
+def _shim(*prefix: str) -> Callable[[], int]:
+    def run() -> int:
+        return main([*prefix, *sys.argv[1:]])
+    run.__name__ = "smbldap-" + "".join(prefix)
+    run.__doc__ = f"Legacy alias for: smbldap {' '.join(prefix)}"
+    return run
+
+
+useradd = _shim("user", "add")
+userdel = _shim("user", "del")
+usermod = _shim("user", "mod")
+usershow = _shim("user", "show")
+userlist = _shim("user", "list")
+userinfo = _shim("user", "info")
+groupadd = _shim("group", "add")
+groupdel = _shim("group", "del")
+groupmod = _shim("group", "mod")
+groupshow = _shim("group", "show")
+grouplist = _shim("group", "list")
+populate = _shim("populate")
+passwd = _shim("passwd")

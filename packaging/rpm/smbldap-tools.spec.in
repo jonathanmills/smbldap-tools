@@ -1,0 +1,132 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+#
+# Template: `make srpm` / `make rpm` fill in @VERSION@, @DATE@ and
+# @PACKAGER@ (version from src/smbldap_tools/__init__.py).
+#
+# Builds on Fedora, EL10 (RHEL/Rocky/Alma/Oracle 10) and EL9:
+# - Fedora / EL10: system python3 (3.12+); ldap3 from Fedora / EPEL 10.
+# - EL9: the system python3 is 3.9, smbldap-tools needs 3.10+, so the
+#   package is built for EL9's python3.12. EL9/EPEL ship no python3.12
+#   build of ldap3 or its dependency pyasn1 (both pure Python), so their
+#   upstream wheels (Source1, Source2) are bundled in smbldap_tools/_vendor;
+#   python3.12-cryptography comes from AppStream.
+# Build requirements: python3(.12)-devel, pyproject-rpm-macros and pytest
+# (on EL from the CRB repository; ldap3 on EL10 from EPEL).
+
+%global ldap3_version 2.9.1
+%global pyasn1_version 0.6.5
+
+%if 0%{?rhel} == 9
+%global python3_pkgversion 3.12
+%global bundle_ldap3 1
+%else
+%global bundle_ldap3 0
+%endif
+# unit tests in %%check (rpmbuild --without tests to skip)
+%bcond_without tests
+
+Name:           smbldap-tools
+Version:        @VERSION@
+Release:        1%{?dist}
+Summary:        Manage Samba and POSIX users and groups stored in LDAP
+%if %{bundle_ldap3}
+License:        GPL-2.0-or-later AND LGPL-3.0-or-later AND BSD-2-Clause
+%else
+License:        GPL-2.0-or-later
+%endif
+URL:            https://github.com/jonathanmills/smbldap-tools
+Source0:        %{name}-%{version}.tar.gz
+Source1:        https://files.pythonhosted.org/packages/py2.py3/l/ldap3/ldap3-%{ldap3_version}-py2.py3-none-any.whl
+Source2:        https://files.pythonhosted.org/packages/py3/p/pyasn1/pyasn1-%{pyasn1_version}-py3-none-any.whl
+BuildArch:      noarch
+
+BuildRequires:  python%{python3_pkgversion}-devel
+BuildRequires:  pyproject-rpm-macros
+%if %{with tests}
+BuildRequires:  python%{python3_pkgversion}-pytest
+BuildRequires:  python%{python3_pkgversion}-cryptography
+%if ! %{bundle_ldap3}
+BuildRequires:  python%{python3_pkgversion}-ldap3
+%endif
+%endif
+%if %{bundle_ldap3}
+BuildRequires:  unzip
+Requires:       python%{python3_pkgversion}-cryptography
+Provides:       bundled(python3dist(ldap3)) = %{ldap3_version}
+Provides:       bundled(python3dist(pyasn1)) = %{pyasn1_version}
+# The generated requirement on ldap3 is met by the bundled copy.
+%global __requires_exclude ^python3[.]12dist[(](ldap3|pyasn1)[)]
+%endif
+
+Suggests:       sssd-tools
+
+%description
+Command-line tools that manage Samba and POSIX users and groups stored in
+an LDAP directory: user and group add/del/mod/show/list, passwords (Unix
+and Samba hashes), self-service user information, and the initial
+population of a Samba domain. A Python 3 rewrite of the IDEALX
+smbldap-tools; existing /etc/smbldap-tools configuration files keep
+working, and the old smbldap-* command names are installed as well.
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%generate_buildrequires
+%if %{bundle_ldap3}
+# -R: runtime dependencies are not build requirements here (ldap3 is bundled)
+%pyproject_buildrequires -R
+%else
+%pyproject_buildrequires
+%endif
+
+%build
+%pyproject_wheel
+
+%install
+%pyproject_install
+%pyproject_save_files smbldap_tools
+
+%if %{bundle_ldap3}
+vendor=%{buildroot}%{python3_sitelib}/smbldap_tools/_vendor
+mkdir -p "$vendor" bundled-licenses
+unzip -q -d "$vendor" %{SOURCE1}
+unzip -q -d "$vendor" %{SOURCE2}
+cp -p "$vendor"/ldap3-*.dist-info/COPYING.LESSER.txt bundled-licenses/ldap3-COPYING.LESSER.txt
+cp -p "$vendor"/ldap3-*.dist-info/COPYING.txt bundled-licenses/ldap3-COPYING.txt
+cp -p "$vendor"/pyasn1-*.dist-info/licenses/LICENSE.rst bundled-licenses/pyasn1-LICENSE.rst
+rm -rf "$vendor"/*.dist-info
+%endif
+
+install -d -m 0755 %{buildroot}%{_sysconfdir}/smbldap-tools
+install -p -m 0644 examples/smbldap.conf %{buildroot}%{_sysconfdir}/smbldap-tools/smbldap.conf
+install -p -m 0600 examples/smbldap_bind.conf %{buildroot}%{_sysconfdir}/smbldap-tools/smbldap_bind.conf
+
+%check
+%if %{with tests}
+%if %{bundle_ldap3}
+# the tests import ldap3 directly, before smbldap_tools adds _vendor
+export PYTHONPATH=%{buildroot}%{python3_sitelib}:%{buildroot}%{python3_sitelib}/smbldap_tools/_vendor
+%endif
+%pytest tests/unit
+%else
+%pyproject_check_import
+%endif
+
+%files -f %{pyproject_files}
+%license COPYING
+%if %{bundle_ldap3}
+%license bundled-licenses/*
+%{python3_sitelib}/smbldap_tools/_vendor/
+%endif
+%doc README.md ChangeLog CONTRIBUTORS doc/
+%{_bindir}/smbldap
+%{_bindir}/smbldap-*
+%dir %{_sysconfdir}/smbldap-tools
+%config(noreplace) %{_sysconfdir}/smbldap-tools/smbldap.conf
+%config(noreplace) %attr(0600,root,root) %{_sysconfdir}/smbldap-tools/smbldap_bind.conf
+
+%changelog
+* @DATE@ @PACKAGER@ - @VERSION@-1
+- Package version @VERSION@ (see the ChangeLog file for details)

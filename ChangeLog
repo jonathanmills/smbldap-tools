@@ -1,3 +1,15 @@
+2026-12-01 <smbldap-tools Python port>
+	* Version 2.0.0 (in progress): rewrite in Python 3
+	* Remove the Perl scripts, smbldap_tools.pm, the autoconf build,
+	  the RPM spec file and the Perl migration scripts
+	* Keep the smbldap.conf / smbldap_bind.conf format; sample files
+	  moved to examples/
+	* New single command `smbldap` with subcommands; legacy smbldap-*
+	  names installed as aliases
+	* smbldap-config replaced by `smbldap config validate|show`
+	* LM hash: passwords longer than 14 characters get no LM hash
+	  instead of a hash of their first 14 characters
+
 2016-05-10 <fumiyas at OSS Technology Corp., Japan>
 	* New tag 0.9.11
 	* Disable lanmanPassword by default

@@ -1,0 +1,30 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+#
+# Throw-away OpenLDAP server for the integration tests (podman or docker):
+#   OpenLDAP 2.6 from Ubuntu 24.04 plus the Samba schema, an empty database
+#   for dc=example,dc=com, rootdn cn=Manager,dc=example,dc=com / "secret",
+#   STARTTLS with a self-signed certificate (/var/lib/smbldap-test/tls/cert.pem).
+#
+# Used by tests/integration/run-tests.sh (`make test-integration`).
+#
+# The Samba schema is taken from Ubuntu's samba package at build time (only
+# that one file is extracted; Samba itself is not installed), so it is not
+# copied into this repository.
+
+FROM docker.io/library/ubuntu:24.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update
+RUN apt-get install -y --no-install-recommends slapd ldap-utils openssl
+RUN cd /tmp && apt-get download samba
+RUN dpkg-deb --fsys-tarfile /tmp/samba_*.deb | tar -x -C /tmp ./usr/share/doc/samba/examples/LDAP/samba.schema
+RUN install -D -m 0644 /tmp/usr/share/doc/samba/examples/LDAP/samba.schema /etc/ldap/schema/samba.schema
+RUN rm -rf /tmp/* /var/lib/apt/lists/*
+
+COPY run-slapd.sh /usr/local/bin/run-slapd.sh
+
+EXPOSE 389
+CMD ["/usr/local/bin/run-slapd.sh", "/var/lib/smbldap-test"]

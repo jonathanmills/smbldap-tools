@@ -1,0 +1,13 @@
+#!/usr/bin/make -f
+# smbldap-tools: build with pybuild from pyproject.toml.
+
+export PYBUILD_NAME=smbldap-tools
+export PYBUILD_TEST_PYTEST=1
+export PYBUILD_TEST_ARGS={dir}/tests/unit
+
+%:
+	dh $@ --with python3 --buildsystem=pybuild
+
+# the bind credentials file must not be world-readable
+execute_after_dh_fixperms:
+	chmod 0600 debian/smbldap-tools/etc/smbldap-tools/smbldap_bind.conf

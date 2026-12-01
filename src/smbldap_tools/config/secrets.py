@@ -1,3 +1,7 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+
 """Bind credentials from smbldap_bind.conf, with env overrides and redaction."""
 from __future__ import annotations
 
@@ -15,9 +19,23 @@ log = logging.getLogger(__name__)
 
 
 class SecretStr(str):
+    """A str that hides its value in repr(), str() and format()/f-strings.
+
+    Use reveal() at the single point where the real value is needed
+    (the LDAP bind). Note that str operations such as concatenation or
+    slicing return plain str and therefore expose the value.
+    """
+
     def __repr__(self) -> str:
         return "<redacted>"
+
     __str__ = __repr__
+
+    def __format__(self, spec: str) -> str:
+        return format("<redacted>", spec)
+
+    def reveal(self) -> str:
+        return str.__str__(self)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,2 @@
+examples/smbldap.conf etc/smbldap-tools/
+examples/smbldap_bind.conf etc/smbldap-tools/

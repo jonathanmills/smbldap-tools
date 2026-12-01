@@ -12,12 +12,17 @@ verbatim GPLv2 text and must stay in the repo. Every source file carries a
 copyright header crediting "IDEALX and contributors". Do not add any other
 license.
 
-**Hard rule: no Perl remnants in the final repo.** The original `.pl` files,
-`configure.in`, `Makefile.in`, `smbldap-tools.spec`, `INFRA/`, `build/` are to
-be deleted from the working tree (they remain in git history / upstream).
-Exception: the *config file format* stays — existing
-`/etc/smbldap-tools/smbldap.conf` files on real servers must keep working.
-Only the parser is new code.
+**Hard rule: no Perl remnants in the repo.** (Done: the `.pl` scripts,
+`smbldap_tools.pl`, autoconf build, RPM spec, `INFRA`, `build/`, Perl
+migration scripts, `FILES`/`INSTALL`/`TODO`/old `README` were removed; they
+remain in git history / upstream.) Do not add Perl back. Exception: the
+*config file format* stays -- existing `/etc/smbldap-tools/smbldap.conf`
+files on real servers must keep working. Only the parser is new code.
+Sample configs live in `examples/`. `doc/` keeps the Samba/slapd templates
+and the old HTML/PDF manual (reference for legacy CLI options).
+To read the Perl reference implementation, use git history, e.g.
+`git show 30f08cb:smbldap_tools.pl` or `git show 30f08cb:smbldap-useradd.pl`
+(30f08cb = last pure-Perl commit, upstream 0.9.11).
 
 ## Decisions already made (do not re-litigate)
 
@@ -48,7 +53,11 @@ Only the parser is new code.
 ## Repo layout (current state)
 
     pyproject.toml          # name smbldap-tools v2.0.0, deps ldap3 + cryptography, entry points
+    README.md               # user-facing docs (status table, config, env vars)
     COPYING                 # verbatim GPLv2
+    CONTRIBUTORS, ChangeLog # kept from the original (credits, history)
+    examples/               # sample smbldap.conf + smbldap_bind.conf
+    doc/                    # smb.conf/slapd templates, old manual (html/pdf)
     src/smbldap_tools/
         __init__.py         # __version__ = "2.0.0"
         config/
@@ -57,16 +66,34 @@ Only the parser is new code.
             schema.py       # SmbldapConfig dataclass, defaults, validation, interpolate()  (DONE)
             secrets.py      # bind credentials, redaction, 0600 warning  (DONE, tested)
             __init__.py     # load_config() public API  (DONE, tested)
-        ldap_client.py      # ldap3 wrapper: master/slave conns, TLS, scope  (written, untested vs server)
-        samba.py            # NT/LM hashes, SID/RID math  (TO WRITE — code below)
+        ldap_client.py      # ldap3 wrapper: Session (paged search, atomic swap), Entry, URI parsing,
+                            #   slave->master fallback, STARTTLS/ldaps  (mock-tested, untested vs server)
+        samba.py            # NT/LM hashes (pure-Python MD4 fallback), SID/RID math  (DONE, tested)
         cli/
-            __init__.py     # argparse tree + main()  (TO WRITE)
-            shims.py        # legacy-name entry points  (TO WRITE)
-        models.py           # posixAccount/posixGroup/sambaSamAccount mapping, next uid/gid (TODO)
+            __init__.py     # argparse tree + main(); config validate/show  (DONE, tested)
+            common.py       # exit codes, load(), connect() (tests monkeypatch connect)
+            read.py         # user/group show/list, legacy output formats  (DONE, tested)
+            write.py        # group add/del/mod, user add/del/mod  (DONE, tested)
+            passwd.py       # passwd (root and self-service modes)  (DONE, tested)
+            populate.py     # populate (built-in tree, LDIF import/export)  (DONE, tested)
+            userinfo.py     # user info (chfn/chsh-like, root and self-service)  (DONE, tested)
+            shims.py        # legacy-name entry points  (DONE, tested)
+        models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
+        accounts.py         # user/computer creation (useradd logic), home dir creation  (DONE, tested)
+        passwords.py        # userPassword hashes (libcrypt via ctypes), password-change plan  (DONE, tested)
+        usermod.py          # plan_user_mod (all checks) + apply_user_mod (writes)  (DONE, tested)
+        populate.py         # build_entries / apply_entries (smbldap-populate)  (DONE, tested)
+        ldif.py             # minimal LDIF parse/dump (add records)  (DONE, tested)
+        caches.py           # SSSD (sss_cache) + nscd invalidation  (DONE, tested)
+        userinfo.py         # gecos fields, update plan, -l formatting  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
-        unit/test_samba.py, test_cli.py  (TO WRITE)
+        unit/conftest.py    # mock Samba domain via ldap3 MOCK_SYNC + config-file fixtures
+        unit/test_ldap_client.py, test_samba.py, test_cli.py, test_models.py, test_cli_read.py,
+        unit/test_models_groups.py, test_cli_write.py, test_cli_userdel.py,
+        unit/test_accounts.py, test_cli_useradd.py, test_passwords.py, test_cli_passwd.py,
+        unit/test_usermod.py, test_cli_usermod.py, test_populate.py, test_userinfo.py
 
 ## CRITICAL workflow convention — backslash mangling
 
@@ -85,25 +112,161 @@ broken files. RULES for all future code in this project:
 
     source .venv/bin/activate
     pip install -e ".[dev]"
-    pytest -q
+    make test                 # = pytest -q tests/unit
+    make test-integration     # slapd in a podman/docker container
 
-Current status: **21 passed, 0 failed** (config layer complete: parser,
-schema, paths, secrets, golden compat tests).
+Current status: **383 unit tests passed**; **24 integration tests passed**
+against OpenLDAP 2.6 (both a local slapd and the container via
+`make test-integration`, run with podman inside the cloud sandbox). Plain
+`pytest` runs both directories; the integration tests skip themselves
+unless TEST_LDAP_URI is set.
 
-Integration tests against a real slapd are planned but skipped unless
-`TEST_LDAP_URI` is set.
+Integration test layout (tests/integration/):
+- run-slapd.sh: writes slapd.conf (core/cosine/nis/inetorgperson/misc +
+  Samba schema, mdb for dc=example,dc=com, rootdn cn=Manager / "secret",
+  self-service ACLs, self-signed cert with SAN localhost/127.0.0.1) and
+  starts slapd; used by the Containerfile and for local runs.
+- Containerfile: ubuntu:24.04 + slapd; samba.schema extracted from the
+  samba .deb at build time (not vendored: Samba is GPLv3).
+- run-tests.sh: build, run on 127.0.0.1:$LDAP_TEST_PORT (3890), copy the
+  cert out (TEST_LDAP_CAFILE), pytest, always remove the container.
+- slapd_helpers.py holds helpers; conftest.py only hooks/fixtures. Do NOT
+  `from conftest import` in integration tests: tests/unit has its own
+  conftest.py and the name is ambiguous.
+- Each test wipes everything under the suffix and runs populate.
+- Cloud-sandbox podman quirks (not needed on a Mac/normal Linux): this VM
+  has hybrid cgroups, so /etc/containers/containers.conf needs
+  runtime = "runc", cgroup_manager = "cgroupfs", network_backend =
+  "netavark", and builds need BUILDAH_ISOLATION=chroot.
+- Findings so far: ldap3 cannot verify certificates by IP SAN (use a DNS
+  name with verify=require); everything else matched the mock-based tests.
 
-## Code that is ready to paste next (next slice, verified design)
+## Packaging facts (verified; keep)
 
-`src/smbldap_tools/samba.py` — NT hash = MD4(UTF-16LE(pw)) with pure-Python
-MD4 fallback (hashlib often lacks md4); LM hash = DES over "KGS!@#$%" with
-two 7-byte keys from uppercased 14-char password, DES via
-`cryptography` TripleDES with key repeated 3x; RID = 2*uid + 1000;
-sid = domain_sid + "-" + rid. Test vectors: nt_hash("password") =
-8846F7EAEE8FB117AD06BDD830B7586C, lm_hash("password") =
-E52CAC67419A9A224A3B108F3FA6CB6D, nt_hash("") = 31D6CFE0D16AE931B73C59D7E0C089C0.
+- Python floor stays 3.10 (user decision, 2026-12). EL9's system python3 is
+  3.9, so the EL9 RPM uses python3_pkgversion 3.12. EL9 has no python3.12
+  ldap3/pyasn1: their wheels are Source1/Source2 and are unzipped into
+  smbldap_tools/_vendor (appended to sys.path in __init__.py, so system
+  copies win). %pyproject_buildrequires -R there (runtime deps not BRs),
+  and __requires_exclude drops the generated python3.12dist(ldap3) dep.
+- pyproject.toml must build with setuptools 61-84+: EL9/Ubuntu 24.04/
+  Debian 12 ship 66-68 (no PEP 639 `license = "..."`), while setuptools
+  >= 77 deprecates the table form (error after 2027-02-18). So there is no
+  `license` key; COPYING is picked up automatically, and the spec/debian
+  copyright carry the SPDX license. cryptography floor is 3.4 (Debian 12
+  has 38; samba.py handles the pre-`decrepit` TripleDES location).
+- Dynamic build requirements on EL come in rounds (setuptools then asks
+  for wheel): build-in-container.sh loops rpmbuild -br / dnf builddep.
+- EL images ship curl-minimal: install /usr/bin/curl, never "curl".
+- os-release: Rocky/Alma/Oracle have ID_LIKE containing "fedora"; test ID.
+- Sandbox-only (cloud session): containers need --network host
+  (CONTAINER_RUN_ARGS), the proxy CA, and repos rewritten to
+  dl.rockylinux.org / dl.fedoraproject.org / https deb.debian.org (allowed
+  hosts of the "smbldap-tools" cloud environment); done with local wrapper
+  images, never in the repo's scripts.
 
-`src/smbldap_tools/cli/__init__.py` and `cli/shims.py` — argparse tree as in
-decision 3, with `main()` returning exit codes, config errors -> stderr +
-exit 2, unimplemented ops print "not implemented yet" + exit 3.
-`config validate` loads config and prints OK
+## Facts established from the Perl source (keep)
+
+- Config values: Perl read_parameter takes a quoted value from the first
+  to the LAST quote, literally (no escapes): UNC paths like
+  "<bs><bs>PDC-SRV<bs>%U" depend on it. Only ${name} is interpolated.
+  Lines starting with # or ; are comments. (The first parser version
+  processed backslash escapes; that broke UNC paths and was fixed.)
+- sambaDomaindn = "sambaDomainName=<sambaDomain>,<suffix>" (a property on
+  SmbldapConfig); sambaUnixIdPooldn defaults to it.
+
+- RIDs (algorithmic, when the sambaDomain entry has sambaAlgorithmicRidBase,
+  default 1000): user RID = 2*uid + base, group RID = 2*gid + base + 1.
+  Otherwise RIDs come from sambaNextRid (which stores the *latest* RID, not
+  the next one) -- that part belongs in models.py since it needs LDAP.
+- sambaLMPassword is "X"*32 unless lanmanPassword is enabled (default off).
+  Deliberate deviation: passwords > 14 bytes get no LM hash instead of the
+  Crypt::SmbHash truncation.
+
+- ID counters: uidNumber/gidNumber live in the sambaUnixIdPool entry
+  (sambaUnixIdPooldn, base scope); the value IS the next id. sambaNextRid
+  (sambaDomain entry) is the LATEST rid. Candidates already in use are
+  skipped (uid_is_free / gid_is_free / rid_is_free). We advance counters
+  with an atomic delete-old+add-new modify and retry on conflict (Perl did
+  a racy replace).
+- Legacy server config: bare host + masterPort/slavePort + ldapSSL; reads
+  fall back from slave to master (with slave creds) when they differ.
+- Perl interpolated names into filters unescaped; we always escape
+  (models.escape_filter), allowing "*" only for list templates.
+- ldap3 MOCK_SYNC quirks: a failed delete+add modify is NOT atomic in the
+  mock (it applies the add) -- test swap conflicts with a fake session;
+  modify_dn with both a new RDN and new_superior ignores the new RDN --
+  hence Session.move() and Session.rename() are separate steps.
+
+- Write commands: validate everything first, then write as few operations
+  as possible (group add = one LDAP add; group mod = one modify + optional
+  rename). Per-member problems in group mod are warnings, as in Perl.
+- After a successful change, call common.invalidate_caches(cfg,
+  Invalidation().add_users(...).add_groups(...)) with every user/group the
+  command touched (old and new names on renames, groups whose memberUid
+  changed); Invalidation(everything=True) for populate and gid changes.
+  caches.py turns it into `sss_cache -u/-g/-E` (key sss_cache) and
+  `nscd -i passwd|group` (key nscd); each runs if installed, "" disables.
+  Tests: mock_ldap records Invalidations; conftest.invalidated(sess).
+- Local NSS checks (models.local_gid_exists / local_user_exists) mirror
+  Perl's getgrgid/getpwnam; tests stub them (conftest no_local_accounts).
+- Filesystem side effects (home dirs) happen after the LDAP change and in
+  the CLI layer; their failures are reported as "X was deleted, but ..."
+  (exit 1). Tests patch write.os.geteuid for root-only paths.
+- Legacy key userHomePrefix (0.8.4 and older) is mapped to userHome in
+  SmbldapConfig.from_dict when userHome is not set.
+- accounts.add_user takes callbacks for interactive/external steps
+  (confirm_ous, smbpasswd, now) so it stays testable; anything the user
+  types (e.g. -i password) is read in the CLI before add_user is called.
+- user add -P calls main(["passwd", (-B), (-p), user]) after creating the
+  account (Perl exec'd smbldap-passwd the same way).
+- Non-root commands: load(args, require_bind=False) gives cfg.bind None;
+  find the user's DN with common.own_dn (anonymous search, fallback
+  uid=<user>,<usersdn>) and bind via common.connect_as. Root check: common.is_root();
+  tests patch it and common.current_login.
+- Python 3.13 has no crypt module: passwords.crypt() calls libcrypt via
+  ctypes; "*0"/"*1" results mean a rejected salt.
+
+## CLI conventions
+
+- Exit codes: 0 ok, 1 LDAP error (`ldap_client.LdapError`), 2 config/usage
+  error, 3 "not implemented yet".
+- Handlers are registered in `cli.IMPLEMENTED[(group, action)]`; anything
+  not registered prints "not implemented yet" and accepts any arguments, so
+  legacy shim invocations never crash. Implemented commands reject unknown
+  arguments.
+- Global option `-c/--config FILE` overrides SMBLDAP_CONF.
+- Adding a command: write add_<x>_args(parser) + cmd_<x>(args) and register
+  it in a COMMANDS dict (see cli/read.py); handlers get LDAP via
+  common.connect(cfg, write=...) and wrap it in models.Directory.
+- List-valued options whose value may start with "-" are listed in
+  cli.LIST_OPTIONS; main() glues such values to the option before parsing.
+- Warnings go through logging (stderr "smbldap: WARNING: ..."); in tests
+  assert them with caplog, not capsys.
+- Every subcommand accepts -?/--help; -h too unless the command uses -h
+  itself (user show -h = human-readable, as in smbldap-usershow).
+- Output deviations from Perl are listed in README.md; keep that list current.
+
+## Next steps
+
+1. Possible next items: upgrade test from the distributions' Perl
+   smbldap-tools 0.9.x packages; man pages / shell completion; CI that runs
+   the container builds and integration tests; integration tests against
+   389-ds or a RHEL-family slapd; ldaps:// (port 636).
+2. Remaining backlog items below.
+
+## Backlog (requested by the user; not started)
+
+- ~~SSSD as a first-class cache layer~~ -- DONE: caches.py, config key
+  sss_cache (default /usr/sbin/sss_cache, automatic when installed, ""
+  disables), targeted -u/-g invalidation, -E for populate/gid changes.
+- ~~Trivial native packaging~~ -- DONE: `make srpm/rpm/deb/dist`,
+  `make rpm-in-container` / `deb-in-container [IMAGE=...]`
+  (packaging/build-in-container.sh). Spec template
+  packaging/rpm/smbldap-tools.spec.in, Debian files in packaging/debian/
+  (copied to debian/ by make; changelog generated). Verified in containers:
+  Rocky 9 + 10, Fedora 45, Debian 12 + 13, Ubuntu 24.04 (build, %check /
+  pybuild unit tests, clean install, smoke run).
+  - Further, not yet scheduled: smb.conf fallback for settings (Perl
+    get_parameter / `net getlocalsid`); porting the migration scripts;
+    man pages and shell completion.
