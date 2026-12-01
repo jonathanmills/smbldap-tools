@@ -15,6 +15,9 @@ IMAGE ?=
 
 NAME := smbldap-tools
 VERSION := $(shell grep '^__version__' src/smbldap_tools/__init__.py | cut -d'"' -f2)
+# Package version: a Python pre-release 2.0.0rc1 becomes 2.0.0~rc1, which RPM and
+# dpkg sort before 2.0.0 (only the rc form is used for pre-releases).
+PKG_VERSION := $(subst rc,~rc,$(VERSION))
 BUILD := build
 DIST := dist
 TARBALL := $(BUILD)/$(NAME)-$(VERSION).tar.gz
@@ -32,7 +35,7 @@ PYASN1_URL := https://files.pythonhosted.org/packages/py3/p/pyasn1/$(PYASN1_WHL)
 .PHONY: deb-source-tree deb rpm-in-container deb-in-container clean
 
 help:
-	@echo 'smbldap-tools $(VERSION)'
+	@echo 'smbldap-tools $(VERSION) (packages: $(PKG_VERSION))'
 	@echo '  make test                unit tests'
 	@echo '  make test-integration    integration tests against a slapd container (podman/docker)'
 	@echo '  make dist                source tarball in dist/'
@@ -70,7 +73,7 @@ tarball:
 
 spec:
 	mkdir -p $(RPMTOP)/SPECS $(RPMTOP)/SOURCES
-	sed -e 's|@VERSION@|$(VERSION)|g' -e 's|@DATE@|$(DATE_RPM)|g' -e 's|@PACKAGER@|$(PACKAGER)|g' packaging/rpm/smbldap-tools.spec.in > $(RPMTOP)/SPECS/smbldap-tools.spec
+	sed -e 's|@VERSION@|$(VERSION)|g' -e 's|@PKG_VERSION@|$(PKG_VERSION)|g' -e 's|@DATE@|$(DATE_RPM)|g' -e 's|@PACKAGER@|$(PACKAGER)|g' packaging/rpm/smbldap-tools.spec.in > $(RPMTOP)/SPECS/smbldap-tools.spec
 
 rpm-sources: tarball spec
 	cp $(TARBALL) $(RPMTOP)/SOURCES/
@@ -80,12 +83,12 @@ rpm-sources: tarball spec
 srpm: rpm-sources
 	rm -f $(RPMTOP)/SRPMS/*.src.rpm
 	rpmbuild -bs --define '_topdir $(RPMTOP)' $(RPMTOP)/SPECS/smbldap-tools.spec
-	mkdir -p $(DIST) && cp $(RPMTOP)/SRPMS/$(NAME)-$(VERSION)-*.src.rpm $(DIST)/
+	mkdir -p $(DIST) && cp $(RPMTOP)/SRPMS/$(NAME)-$(PKG_VERSION)-*.src.rpm $(DIST)/
 
 rpm: srpm
 	rm -rf $(RPMTOP)/RPMS
-	rpmbuild --rebuild --define '_topdir $(RPMTOP)' $(RPMTOP)/SRPMS/$(NAME)-$(VERSION)-*.src.rpm
-	cp $(RPMTOP)/RPMS/noarch/$(NAME)-$(VERSION)-*.rpm $(DIST)/
+	rpmbuild --rebuild --define '_topdir $(RPMTOP)' $(RPMTOP)/SRPMS/$(NAME)-$(PKG_VERSION)-*.src.rpm
+	cp $(RPMTOP)/RPMS/noarch/$(NAME)-$(PKG_VERSION)-*.rpm $(DIST)/
 
 # -------------------------------------------------------------------- DEB
 
@@ -94,7 +97,7 @@ deb-source-tree: tarball
 	tar -xzf $(TARBALL) -C $(BUILD)/deb
 	cp -R packaging/debian $(DEBTREE)/debian
 	rm -f $(DEBTREE)/debian/changelog.in
-	sed -e 's|@VERSION@|$(VERSION)|g' -e 's|@DATE@|$(DATE_DEB)|g' -e 's|@PACKAGER@|$(PACKAGER)|g' packaging/debian/changelog.in > $(DEBTREE)/debian/changelog
+	sed -e 's|@VERSION@|$(PKG_VERSION)|g' -e 's|@DATE@|$(DATE_DEB)|g' -e 's|@PACKAGER@|$(PACKAGER)|g' packaging/debian/changelog.in > $(DEBTREE)/debian/changelog
 	sed -e 's|@PACKAGER@|$(PACKAGER)|g' packaging/debian/control > $(DEBTREE)/debian/control
 
 deb: deb-source-tree
