@@ -73,7 +73,7 @@ To read the Perl reference implementation, use git history, e.g.
             __init__.py     # argparse tree + main(); config validate/show  (DONE, tested)
             common.py       # exit codes, load(), connect() (tests monkeypatch connect)
             read.py         # user/group show/list, legacy output formats  (DONE, tested)
-            write.py        # group add/del/mod  (DONE, tested)
+            write.py        # group add/del/mod, user del  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
         models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
     tests/
@@ -81,7 +81,7 @@ To read the Perl reference implementation, use git history, e.g.
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
         unit/conftest.py    # mock Samba domain via ldap3 MOCK_SYNC + config-file fixtures
         unit/test_ldap_client.py, test_samba.py, test_cli.py, test_models.py, test_cli_read.py,
-        unit/test_models_groups.py, test_cli_write.py
+        unit/test_models_groups.py, test_cli_write.py, test_cli_userdel.py
 
 ## CRITICAL workflow convention — backslash mangling
 
@@ -102,8 +102,9 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **169 passed, 0 failed** (config layer, ldap_client,
-samba hashes/RIDs, models, CLI tree + shims, read commands, group writes).
+Current status: **191 passed, 0 failed** (config layer, ldap_client,
+samba hashes/RIDs, models, CLI tree + shims, read commands, group writes,
+user del).
 
 Integration tests against a real slapd are planned but skipped unless
 `TEST_LDAP_URI` is set.
@@ -138,6 +139,9 @@ Integration tests against a real slapd are planned but skipped unless
   "passwd") (config key nscd, default /usr/sbin/nscd, "" disables).
 - Local NSS checks (models.local_gid_exists / local_user_exists) mirror
   Perl's getgrgid/getpwnam; tests stub them (conftest no_local_accounts).
+- Filesystem side effects (home dirs) happen after the LDAP change and in
+  the CLI layer; their failures are reported as "X was deleted, but ..."
+  (exit 1). Tests patch write.os.geteuid for root-only paths.
 - Still to port for user add: legacy key userHomePrefix (0.8.4 and older)
   means userHome = "<userHomePrefix>/%U" when userHome is unset.
 
@@ -161,8 +165,8 @@ Integration tests against a real slapd are planned but skipped unless
 
 ## Next steps
 
-1. `user add/del/mod` (largest: smbldap-useradd.pl and smbldap-usermod.pl
-   in git history), then `passwd`, `populate`, `user info`. Reuse the
+1. `user add`, then `user mod` (smbldap-useradd.pl, smbldap-usermod.pl in
+   git history), then `passwd`, `populate`, `user info`. Reuse the
    group-command pattern: models method that validates first, thin CLI
    handler in cli/write.py.
 2. Integration tests against slapd, skipped unless TEST_LDAP_URI is set

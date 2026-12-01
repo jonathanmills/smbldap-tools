@@ -453,3 +453,25 @@ class Directory:
             if entry.get("displayName") == name:
                 self.session.modify(dn, [("replace", "displayName", [new_name])])
         return dn
+
+    # ---------------------------------------------------- user mutations
+
+    def users_with_home(self, home: str) -> list[Entry]:
+        return self.session.search(
+            self.cfg.suffix,
+            f"(&(objectClass=posixAccount)(homeDirectory={escape_filter(home)}))",
+            attrs=["uid"])
+
+    def delete_user(self, entry: Entry) -> list[str]:
+        """Remove the user from every group's memberUid, then delete the
+        entry (smbldap-userdel order). Returns the groups it was removed from."""
+        uid = entry.get("uid") or ""
+        removed = []
+        for group in self.session.search(
+                self._require("groupsdn"),
+                f"(&(objectClass=posixGroup)(memberUid={escape_filter(uid)}))",
+                attrs=["cn"]):
+            self.session.modify(group.dn, [("delete", "memberUid", [uid])])
+            removed.append(group.get("cn") or group.dn)
+        self.session.delete(entry.dn)
+        return removed

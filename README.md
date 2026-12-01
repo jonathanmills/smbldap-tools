@@ -23,7 +23,8 @@ contributors, which is no longer maintained. Existing configuration files
 | LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
 | `user show`, `user list`, `group show`, `group list` | done |
 | `group add`, `group del`, `group mod` | done |
-| `user add/del/mod/info`, `populate`, `passwd` | not implemented yet (exit code 3) |
+| `user del` | done |
+| `user add/mod/info`, `populate`, `passwd` | not implemented yet (exit code 3) |
 
 ## Installation
 
@@ -102,6 +103,18 @@ The group commands keep the old options. Differences:
 - `group mod -n` keeps the group in its current OU and also renames
   `displayName` if it was equal to the old name.
 - `group del` warns if the group is still some user's primary group.
+
+`user del` (`smbldap-userdel`, options `-r` and `-R`) differences:
+
+- Root is only required with `-r`/`-R` (deleting files); deleting the LDAP
+  entry itself is governed by the bind credentials, as for every other
+  command.
+- The home-directory safety check works on the normalised path and also
+  refuses a directory that another account uses as its home. It runs
+  before anything is deleted, so a refusal leaves the user untouched.
+- `-r` deletes in Python and does not follow a symlinked home directory;
+  `-R` still runs `rm -ri`.
+- Both the passwd and the group nscd caches are flushed.
 
 ### Exit codes
 

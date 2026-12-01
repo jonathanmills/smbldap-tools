@@ -2,7 +2,7 @@
 # Copyright (C) 2001-2002 IDEALX and contributors.
 # Licensed under GPL-2.0-or-later; see COPYING.
 
-"""Commands that change the directory: group add/del/mod.
+"""Commands that change the directory: group add/del/mod, user del.
 
 Options follow smbldap-groupadd/-groupdel/-groupmod. Writes go to the
 master server. Exit codes follow the project convention (0 ok, 1 error,
@@ -11,10 +11,16 @@ master server. Exit codes follow the project convention (0 ok, 1 error,
 from __future__ import annotations
 
 import argparse
+import logging
+import os
+import shutil
+import subprocess
 import sys
 
-from ..models import GROUP_TYPE_IDS, SID_RE, Directory, split_members
+from ..models import GROUP_TYPE_IDS, SID_RE, Directory, ModelError, split_members
 from . import common
+
+log = logging.getLogger(__name__)
 
 
 # ------------------------------------------------------------ validators
@@ -119,9 +125,88 @@ def cmd_group_mod(args: argparse.Namespace) -> int:
     return common.EXIT_OK
 
 
+# -------------------------------------------------------------- user del
+
+def home_removal_problem(home: str | None, user: str) -> str | None:
+    """Why `home` must not be deleted for `user`, or None if it looks safe.
+
+    Same intent as the Perl check (an absolute path at least two levels
+    deep whose last part contains the user name), but on the normalised
+    path, so "/home/alice/.." or "/home//" cannot slip through.
+    """
+    if not home:
+        return "the user has no homeDirectory"
+    if not os.path.isabs(home):
+        return f"homeDirectory is not an absolute path: {home}"
+    norm = os.path.normpath(home)
+    parts = [p for p in norm.split(os.sep) if p]
+    if len(parts) < 2 or user not in parts[-1]:
+        return f"refusing to delete this home directory: {home}"
+    return None
+
+
+def remove_home(path: str, interactive: bool) -> None:
+    """-R: rm -ri (asks per file, as before). -r: delete without asking;
+    a symlinked home is not followed."""
+    if interactive:
+        subprocess.run(["rm", "-r", "-i", "--", path], check=False)
+        return
+    if os.path.islink(path):
+        raise ModelError(f"home directory is a symbolic link, not deleting: {path}")
+    shutil.rmtree(path)
+
+
+def add_user_del_args(p: argparse.ArgumentParser) -> None:
+    home = p.add_mutually_exclusive_group()
+    home.add_argument("-r", dest="remove_home", action="store_true",
+                      help="also delete the home directory")
+    home.add_argument("-R", dest="remove_home_interactive", action="store_true",
+                      help="also delete the home directory, asking for each file (rm -ri)")
+    p.add_argument("user", help="login name")
+
+
+def cmd_user_del(args: argparse.Namespace) -> int:
+    want_home = args.remove_home or args.remove_home_interactive
+    if want_home and os.geteuid() != 0:
+        print(f"{common.PROG}: you must be root to delete home directories", file=sys.stderr)
+        return common.EXIT_LDAP
+    cfg = common.load(args)
+    home = None
+    with common.connect(cfg, write=True) as session:
+        d = Directory(session, cfg.values)
+        entry = d.user(args.user)
+        if entry is None:
+            raise ModelError(f"user {args.user} doesn't exist")
+        uid = entry.get("uid") or args.user
+        if want_home:
+            home = entry.get("homeDirectory")
+            problem = home_removal_problem(home, uid)
+            if problem is None:
+                others = [e.get("uid") for e in d.users_with_home(home) if e.dn != entry.dn]
+                if others:
+                    problem = (f"home directory {home} is shared with: "
+                               + ", ".join(sorted(o or "?" for o in others)))
+            if problem:
+                raise ModelError(problem + "; nothing was deleted")
+        d.delete_user(entry)
+    common.nscd_invalidate(cfg, "passwd")
+    common.nscd_invalidate(cfg, "group")
+    if home:
+        if os.path.lexists(home):
+            try:
+                remove_home(home, interactive=args.remove_home_interactive)
+            except (OSError, ModelError) as exc:
+                raise ModelError(f"user {args.user} was deleted, but removing {home} "
+                                 f"failed: {exc}") from exc
+        else:
+            log.warning("home directory %s does not exist", home)
+    return common.EXIT_OK
+
+
 #: (group, action) -> (argument adder, handler)
 COMMANDS = {
     ("group", "add"): (add_group_add_args, cmd_group_add),
     ("group", "del"): (add_group_del_args, cmd_group_del),
     ("group", "mod"): (add_group_mod_args, cmd_group_mod),
+    ("user", "del"): (add_user_del_args, cmd_user_del),
 }
