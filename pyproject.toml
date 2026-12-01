@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smbldap-tools"
+version = "2.0.0"
+description = "Manage Samba/LDAP users and groups from the CLI (Python port of smbldap-tools)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-2.0-or-later"
+license-files = ["COPYING"]
+authors = [{ name = "IDEALX and contributors (original smbldap-tools)" }]
+dependencies = ["ldap3>=2.9"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+smbldap = "smbldap_tools.cli:main"
+# Legacy-name shims (single implementation, CLI-surface adapters only)
+smbldap-useradd  = "smbldap_tools.cli.shims:useradd"
+smbldap-userdel  = "smbldap_tools.cli.shims:userdel"
+smbldap-usermod  = "smbldap_tools.cli.shims:usermod"
+smbldap-usershow = "smbldap_tools.cli.shims:usershow"
+smbldap-userlist = "smbldap_tools.cli.shims:userlist"
+smbldap-userinfo = "smbldap_tools.cli.shims:userinfo"
+smbldap-groupadd = "smbldap_tools.cli.shims:groupadd"
+smbldap-groupdel = "smbldap_tools.cli.shims:groupdel"
+smbldap-groupmod = "smbldap_tools.cli.shims:groupmod"
+smbldap-groupshow = "smbldap_tools.cli.shims:groupshow"
+smbldap-grouplist = "smbldap_tools.cli.shims:grouplist"
+smbldap-populate = "smbldap_tools.cli.shims:populate"
+smbldap-passwd   = "smbldap_tools.cli.shims:passwd"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

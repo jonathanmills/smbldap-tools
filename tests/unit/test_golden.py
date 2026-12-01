@@ -1,0 +1,74 @@
+"""Golden tests: the shipped legacy config files must parse to the expected values.
+
+This is the backwards-compatibility guarantee: if these pass, existing
+/etc/smbldap-tools config files keep working with the new Python code.
+"""
+from pathlib import Path
+
+from smbldap_tools.config.parser import parse_file
+from smbldap_tools.config.schema import SmbldapConfig
+
+GOLDEN = Path(__file__).resolve().parent.parent / "golden"
+
+
+def test_golden_main_conf():
+    cfg = SmbldapConfig.from_dict(parse_file(GOLDEN / "smbldap.conf"))
+
+    # General
+    assert cfg.SID == "S-1-5-21-2252255531-4061614174-2474224977"
+    assert cfg.sambaDomain == "DOMSMB"
+
+    # LDAP
+    assert cfg.slaveLDAP == "ldap://ldap.example.com/"
+    assert cfg.masterLDAP == "ldap://ldap.example.com/"
+    assert cfg.ldapTLS == "1"
+    assert cfg.verify == "require"
+    assert cfg.cafile == "/etc/smbldap-tools/ca.pem"
+    assert cfg.clientcert == "/etc/smbldap-tools/smbldap-tools.example.com.pem"
+    assert cfg.clientkey == "/etc/smbldap-tools/smbldap-tools.example.com.key"
+    assert cfg.suffix == "dc=example,dc=com"
+    assert cfg.scope == "sub"
+
+    # DN fields: ${suffix} / ${sambaDomain} interpolated, suffix not double-appended
+    assert cfg.usersdn == "ou=Users,dc=example,dc=com"
+    assert cfg.computersdn == "ou=Computers,dc=example,dc=com"
+    assert cfg.groupsdn == "ou=Groups,dc=example,dc=com"
+    assert cfg.idmapdn == "ou=Idmap,dc=example,dc=com"
+    assert cfg.sambaUnixIdPooldn == "sambaDomainName=DOMSMB,dc=example,dc=com"
+
+    # Password hashing (legacy key names password_hash/password_crypt_salt_format renamed)
+    assert cfg.hash_encrypt == "SSHA"
+    assert cfg.crypt_salt_format == "%s"
+
+    # Unix account defaults
+    assert cfg.userLoginShell == "/bin/bash"
+    assert cfg.userHome == "/home/%U"  # %U must NOT be interpolated at load time
+    assert cfg.userHomeDirectoryMode == "700"
+    assert cfg.userGecos == "System User"
+    assert cfg.defaultUserGid == "513"
+    assert cfg.defaultComputerGid == "515"
+    assert cfg.skeletonDir == "/etc/skel"
+    assert cfg.shadowAccount == "1"
+    assert cfg.defaultMaxPasswordAge == "45"
+
+    # Samba defaults (UNC paths contain backslashes; assert content, not exact escaping)
+    assert "PDC-SRV" in cfg.userSmbHome and "%U" in cfg.userSmbHome
+    assert "PDC-SRV" in cfg.userProfile and "%U" in cfg.userProfile
+    assert cfg.userHomeDrive == "H:"
+    assert cfg.userScript == "logon.bat"
+    assert cfg.mailDomain == "example.com"
+    assert cfg.lanmanPassword == "0"
+
+    # Tool configuration
+    assert cfg.with_smbpasswd == "0"
+    assert cfg.smbpasswd == "/usr/bin/smbpasswd"
+    assert cfg.with_slappasswd == "0"
+    assert cfg.slappasswd == "/usr/sbin/slappasswd"
+
+
+def test_golden_bind_conf():
+    bind = parse_file(GOLDEN / "smbldap_bind.conf")
+    assert bind["masterDN"] == "cn=Manager,dc=example,dc=com"
+    assert bind["masterPw"] == "secret"
+    assert bind["slaveDN"] == bind["masterDN"]
+    assert bind["slavePw"] == bind["masterPw"]

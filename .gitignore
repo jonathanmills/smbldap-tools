@@ -16,3 +16,12 @@ smbldap_tools.pm
 /build/subst.pl
 /build/subst.vars
 /build/subst.vars.in
+
+# Python build/test artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/lib/
+.pytest_cache/
+.coverage

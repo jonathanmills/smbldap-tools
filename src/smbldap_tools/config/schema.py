@@ -1,0 +1,160 @@
+"""Typed config schema: legacy key renames, ${var} interpolation, defaults, validation."""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+
+log = logging.getLogger(__name__)
+
+BS = chr(92)  # backslash, built without a literal backslash in source
+
+D = BS + "d"          # regex sequence backslash-d
+DOLLAR = BS + "$"     # regex sequence backslash-$
+
+LEGACY_RENAMES = {
+    "password_hash": "hash_encrypt",
+    "password_crypt_salt_format": "crypt_salt_format",
+}
+
+
+class ConfigError(Exception):
+    """Fatal configuration problem (missing file, bad value, cycle...)."""
+
+
+DEFAULTS = {
+    "slaveLDAP": "ldap://127.0.0.1/",
+    "masterLDAP": "ldap://127.0.0.1/",
+    "ldapTLS": "0",
+    "verify": "none",
+    "scope": "sub",
+    "hash_encrypt": "SSHA",
+    "crypt_salt_format": "%s",
+    "userLoginShell": "/bin/bash",
+    "userHome": "/home/%U",
+    "userHomeDirectoryMode": "700",
+    "userGecos": "System User",
+    "defaultUserGid": "513",
+    "defaultComputerGid": "515",
+    "skeletonDir": "/etc/skel",
+    "shadowAccount": "1",
+    "userSmbHome": "",
+    "userProfile": "",
+    "userHomeDrive": "",
+    "userScript": "",
+    "mailDomain": "",
+    "lanmanPassword": "0",
+    "with_smbpasswd": "0",
+    "smbpasswd": "/usr/bin/smbpasswd",
+    "with_slappasswd": "0",
+    "slappasswd": "/usr/sbin/slappasswd",
+}
+
+DN_FIELDS = ("usersdn", "computersdn", "groupsdn", "idmapdn", "sambaUnixIdPooldn")
+
+_SID_RE = re.compile("^S-1-5-21(-" + D + "+){3}$")
+_VAR_RE = re.compile(
+    DOLLAR + BS + "{([A-Za-z_][A-Za-z0-9_]*)" + BS + "}|" + DOLLAR + "([A-Za-z_][A-Za-z0-9_]*)"
+)
+
+
+def interpolate(values: dict[str, str]) -> dict[str, str]:
+    """One pass of ${name}/$name substitution against config keys. Cycles are fatal."""
+    resolved: dict[str, str] = {}
+
+    def resolve(name: str, stack: list[str]) -> str | None:
+        if name in resolved:
+            return resolved[name]
+        if name in stack:
+            raise ConfigError("circular reference: " + " -> ".join(stack + [name]))
+        if name not in values:
+            log.warning("undefined config variable $%s left as-is", name)
+            return None
+        resolved[name] = _VAR_RE.sub(
+            lambda m: (lambda r: r if r is not None else m.group(0))(
+                resolve(m.group(1) or m.group(2), stack + [name])
+            ),
+            values[name],
+        )
+        return resolved[name]
+
+    for key in values:
+        resolve(key, [])
+    return resolved
+
+
+@dataclass
+class SmbldapConfig:
+    suffix: str = ""  # default "" so from_dict({}) raises ConfigError, not TypeError
+    SID: str = ""
+    sambaDomain: str = ""
+    slaveLDAP: str = DEFAULTS["slaveLDAP"]
+    masterLDAP: str = DEFAULTS["masterLDAP"]
+    ldapTLS: str = DEFAULTS["ldapTLS"]
+    verify: str = DEFAULTS["verify"]
+    cafile: str = ""
+    clientcert: str = ""
+    clientkey: str = ""
+    usersdn: str = ""
+    computersdn: str = ""
+    groupsdn: str = ""
+    idmapdn: str = ""
+    sambaUnixIdPooldn: str = ""
+    scope: str = DEFAULTS["scope"]
+    hash_encrypt: str = DEFAULTS["hash_encrypt"]
+    crypt_salt_format: str = DEFAULTS["crypt_salt_format"]
+    extra: dict[str, str] = field(default_factory=dict)
+    userLoginShell: str = DEFAULTS["userLoginShell"]
+    userHome: str = DEFAULTS["userHome"]
+    userHomeDirectoryMode: str = DEFAULTS["userHomeDirectoryMode"]
+    userGecos: str = DEFAULTS["userGecos"]
+    defaultUserGid: str = DEFAULTS["defaultUserGid"]
+    defaultComputerGid: str = DEFAULTS["defaultComputerGid"]
+    skeletonDir: str = DEFAULTS["skeletonDir"]
+    shadowAccount: str = DEFAULTS["shadowAccount"]
+    defaultMaxPasswordAge: str = ""
+    userSmbHome: str = DEFAULTS["userSmbHome"]
+    userProfile: str = DEFAULTS["userProfile"]
+    userHomeDrive: str = DEFAULTS["userHomeDrive"]
+    userScript: str = DEFAULTS["userScript"]
+    mailDomain: str = DEFAULTS["mailDomain"]
+    lanmanPassword: str = DEFAULTS["lanmanPassword"]
+    with_smbpasswd: str = DEFAULTS["with_smbpasswd"]
+    smbpasswd: str = DEFAULTS["smbpasswd"]
+    with_slappasswd: str = DEFAULTS["with_slappasswd"]
+    slappasswd: str = DEFAULTS["slappasswd"]
+    no_banner: str = ""
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, str]) -> "SmbldapConfig":
+        values: dict[str, str] = {}
+        for key, value in raw.items():
+            new_key = LEGACY_RENAMES.get(key)
+            if new_key:
+                log.warning("deprecated config key %r, use %r", key, new_key)
+                key = new_key
+            values[key] = value
+        values = interpolate(values)
+
+        known = set(cls.__dataclass_fields__) - {"extra"}
+        kwargs = {k: v for k, v in values.items() if k in known}
+        extra = {k: v for k, v in values.items() if k not in known}
+        if extra:
+            log.warning("unknown config keys kept in 'extra': %s", sorted(extra))
+        cfg = cls(**kwargs, extra=extra)  # type: ignore[arg-type]
+
+        if not cfg.suffix:
+            raise ConfigError("required key 'suffix' is missing or empty")
+        if cfg.SID and not _SID_RE.match(cfg.SID):
+            raise ConfigError(f"invalid SID format: {cfg.SID!r}")
+        if cfg.verify not in {"none", "optional", "require"}:
+            raise ConfigError(f"verify must be none|optional|require, got {cfg.verify!r}")
+        if cfg.ldapTLS not in {"0", "1"}:
+            raise ConfigError(f"ldapTLS must be 0 or 1, got {cfg.ldapTLS!r}")
+        if cfg.scope not in {"base", "one", "sub"}:
+            raise ConfigError(f"scope must be base|one|sub, got {cfg.scope!r}")
+        for f in DN_FIELDS:
+            dn = getattr(cfg, f)
+            if dn and not dn.lower().endswith(cfg.suffix.lower()):
+                setattr(cfg, f, f"{dn},{cfg.suffix}")
+        return cfg

@@ -1,0 +1,38 @@
+import pytest
+from smbldap_tools.config.schema import ConfigError, SmbldapConfig, interpolate
+
+
+def test_suffix_required():
+    with pytest.raises(ConfigError, match="suffix"):
+        SmbldapConfig.from_dict({})
+
+
+def test_legacy_key_renamed():
+    cfg = SmbldapConfig.from_dict({"suffix": "dc=example,dc=com", "password_hash": "SSHA"})
+    assert cfg.hash_encrypt == "SSHA"
+
+
+def test_dollar_interpolation_and_suffix_append():
+    cfg = SmbldapConfig.from_dict({
+        "suffix": "dc=example,dc=com",
+        "usersdn": "ou=Users,${suffix}",
+        "groupsdn": "ou=Groups",  # no suffix -> appended
+    })
+    assert cfg.usersdn == "ou=Users,dc=example,dc=com"
+    assert cfg.groupsdn == "ou=Groups,dc=example,dc=com"
+
+
+def test_circular_reference_fatal():
+    with pytest.raises(ConfigError, match="circular"):
+        interpolate({"a": "${b}", "b": "${a}"})
+
+
+def test_undefined_var_left_as_is():
+    assert interpolate({"a": "${nope}/x"})["a"] == "${nope}/x"
+
+
+def test_validation():
+    with pytest.raises(ConfigError, match="verify"):
+        SmbldapConfig.from_dict({"suffix": "dc=x", "verify": "bogus"})
+    with pytest.raises(ConfigError, match="SID"):
+        SmbldapConfig.from_dict({"suffix": "dc=x", "SID": "not-a-sid"})
