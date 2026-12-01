@@ -2,7 +2,7 @@
 # Copyright (C) 2001-2002 IDEALX and contributors.
 # Licensed under GPL-2.0-or-later; see COPYING.
 
-"""Commands that change the directory: group add/del/mod, user add/del.
+"""Commands that change the directory: group add/del/mod, user add/del/mod.
 
 Options follow smbldap-groupadd/-groupdel/-groupmod. Writes go to the
 master server. Exit codes follow the project convention (0 ok, 1 error,
@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from .. import accounts
+from .. import accounts, usermod
 from ..models import GROUP_TYPE_IDS, SID_RE, Directory, ModelError, split_members
 from . import common
 
@@ -379,6 +379,104 @@ def cmd_user_add(args: argparse.Namespace) -> int:
     return rc
 
 
+# -------------------------------------------------------------- user mod
+
+def add_user_mod_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("-a", "--addsambaSAMAccount", dest="add_samba", action="store_true",
+                   help="add Samba attributes to a POSIX-only account")
+    p.add_argument("-u", "--uid", dest="uid", type=_id_number, help="new uid number")
+    p.add_argument("-o", "--canBeNotUnique", dest="non_unique", action="store_true",
+                   help="allow a uid that is already in use")
+    p.add_argument("-g", "--gid", dest="group", metavar="GROUP",
+                   help="new primary group (name or gid)")
+    p.add_argument("-G", "--group", dest="groups", metavar="[+-]GROUPS",
+                   help="supplementary groups: 'a,b' sets the list, '+a,b' adds, '-a,b' removes")
+    p.add_argument("-s", "--shell", dest="shell", help="login shell")
+    p.add_argument("-c", "--gecos", dest="gecos", help="gecos (also sets description)")
+    p.add_argument("-d", "--homedir", dest="home", help="home directory (not moved)")
+    p.add_argument("-N", "--givenName", dest="given_name", help="given name")
+    p.add_argument("-S", "--surname", dest="surname", help="surname")
+    p.add_argument("-X", "--inputEncoding", dest="input_encoding", metavar="CHARSET",
+                   help="character set of -N and -S")
+    p.add_argument("-r", "--rename", dest="new_name", metavar="NAME", help="new login name")
+    p.add_argument("--ou", dest="ou", metavar="OU",
+                   help="move below usersdn (computersdn for names ending in $), "
+                        "e.g. 'admin,all'; '' moves directly under it")
+    p.add_argument("-e", "--expire", dest="expire", metavar="DATE",
+                   help="shadow and Samba expiry: YYYY-MM-DD[ HH:MM:SS] or e.g. 1y2m10d from now")
+    p.add_argument("--shadowExpire", dest="shadow_expire", metavar="DATE")
+    p.add_argument("--sambaExpire", dest="samba_expire", metavar="DATE")
+    for opt, dest in (("--shadowWarning", "shadow_warning"), ("--shadowMax", "shadow_max"),
+                      ("--shadowMin", "shadow_min"), ("--shadowInactive", "shadow_inactive")):
+        p.add_argument(opt, dest=dest, type=int, metavar="DAYS")
+    lock = p.add_mutually_exclusive_group()
+    lock.add_argument("-L", "--shadowLock", dest="lock", action="store_true",
+                      help="lock the Unix password ('!' after the {SCHEME})")
+    lock.add_argument("-U", "--shadowUnlock", dest="unlock", action="store_true",
+                      help="unlock the Unix password")
+    p.add_argument("-M", "--mail", "--mailAddresses", dest="mail", metavar="[+-]ADDRS",
+                   help="mail addresses: set, +add or -remove (comma-separated)")
+    p.add_argument("-O", "--mailLocalAddress", dest="mail_local", metavar="[+-]ADDRS")
+    p.add_argument("-T", "--mailToAddress", dest="mail_to", metavar="[+-]ADDRS")
+    p.add_argument("-Z", "--attr", dest="attrs", action="append", metavar="[+-]NAME[=VALUE]",
+                   help="name=value sets, +name=value adds, -name=value removes a value, "
+                        "-name deletes the attribute (comma-separated, repeatable)")
+    p.add_argument("-A", "--sambaPwdCanChange", dest="can_change", type=int, metavar="0|1")
+    p.add_argument("-B", "--sambaPwdMustChange", dest="must_change", type=int, metavar="0|1")
+    p.add_argument("-C", "--sambaHomePath", dest="home_path", help="'' removes it")
+    p.add_argument("-D", "--sambaHomeDrive", dest="home_drive", help="'' removes it")
+    p.add_argument("-E", "--sambaLogonScript", dest="logon_script", help="'' removes it")
+    p.add_argument("-F", "--sambaProfilePath", dest="profile_path", help="'' removes it")
+    flags = p.add_mutually_exclusive_group()
+    flags.add_argument("-H", "--sambaAcctFlags", dest="acct_flags", help="set sambaAcctFlags")
+    flags.add_argument("-I", "--sambaDisable", dest="disable", action="store_true",
+                       help="disable the Samba account (D flag)")
+    flags.add_argument("-J", "--sambaEnable", dest="enable", action="store_true",
+                       help="enable the Samba account")
+    p.add_argument("-P", dest="run_passwd", action="store_true",
+                   help="then set the password (runs smbldap passwd)")
+    p.add_argument("user", help="login name")
+
+
+def cmd_user_mod(args: argparse.Namespace) -> int:
+    try:
+        options = usermod.UserModOptions(
+            add_samba=args.add_samba, uid=args.uid, non_unique=args.non_unique,
+            group=args.group, groups=args.groups, shell=args.shell, gecos=args.gecos,
+            home=args.home, given_name=_recode(args.given_name, args.input_encoding),
+            surname=_recode(args.surname, args.input_encoding), expire=args.expire,
+            shadow_expire=args.shadow_expire, samba_expire=args.samba_expire,
+            shadow_warning=args.shadow_warning, shadow_max=args.shadow_max,
+            shadow_min=args.shadow_min, shadow_inactive=args.shadow_inactive,
+            lock=args.lock, unlock=args.unlock, mail=args.mail, mail_local=args.mail_local,
+            mail_to=args.mail_to, attrs=args.attrs or [], can_change=args.can_change,
+            must_change=args.must_change, home_path=args.home_path,
+            home_drive=args.home_drive, logon_script=args.logon_script,
+            profile_path=args.profile_path, acct_flags=args.acct_flags,
+            disable=args.disable, enable=args.enable, ou=args.ou, new_name=args.new_name)
+        for date in (args.expire, args.shadow_expire, args.samba_expire):
+            if date is not None:
+                usermod.parse_date(date)
+    except (ValueError, LookupError) as exc:
+        return _usage_error(str(exc))
+
+    cfg = common.load(args)
+    with common.connect(cfg, write=True) as session:
+        d = Directory(session, cfg.values)
+        try:
+            plan = usermod.plan_user_mod(d, args.user, options)
+        except ValueError as exc:
+            return _usage_error(str(exc))
+        usermod.apply_user_mod(d, plan, confirm_ous=_confirm_ous)
+    common.nscd_invalidate(cfg, "passwd")
+    common.nscd_invalidate(cfg, "group")
+    if args.run_passwd:
+        from . import main
+        argv = (["-c", args.config] if args.config else [])
+        return main(argv + ["passwd", plan.new_name or plan.entry.get("uid") or args.user])
+    return common.EXIT_OK
+
+
 #: (group, action) -> (argument adder, handler)
 COMMANDS = {
     ("group", "add"): (add_group_add_args, cmd_group_add),
@@ -386,4 +484,5 @@ COMMANDS = {
     ("group", "mod"): (add_group_mod_args, cmd_group_mod),
     ("user", "del"): (add_user_del_args, cmd_user_del),
     ("user", "add"): (add_user_add_args, cmd_user_add),
+    ("user", "mod"): (add_user_mod_args, cmd_user_mod),
 }

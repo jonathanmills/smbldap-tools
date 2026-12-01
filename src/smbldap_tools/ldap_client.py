@@ -203,6 +203,15 @@ class Session:
         if not ok:
             raise self._fail(f"password modify for {dn}")
 
+    def move(self, dn: str, new_parent: str) -> str:
+        """Move an entry under another parent, keeping its RDN; returns the new DN.
+        (Kept separate from rename(): ldap3's mock ignores a new RDN when a
+        new superior is given, and two steps work on every server.)"""
+        rdn = to_dn(dn)[0]
+        if not self.conn.modify_dn(dn, rdn, delete_old_dn=True, new_superior=new_parent):
+            raise self._fail(f"move {dn} to {new_parent}")
+        return f"{rdn},{new_parent}"
+
     def rename(self, dn: str, new_rdn: str) -> str:
         """Change the RDN, keeping the parent; returns the new DN."""
         if not self.conn.modify_dn(dn, new_rdn, delete_old_dn=True):

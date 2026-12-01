@@ -152,9 +152,33 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+#: Options whose value may legitimately start with "-" (user mod -G -staff,
+#: -Z -title, -M -addr: remove from a list), as Perl's Getopt allowed.
+LIST_OPTIONS = {"-G", "--group", "-M", "--mail", "--mailAddresses", "-O", "--mailLocalAddress",
+                "-T", "--mailToAddress", "-Z", "--attr"}
+
+
+def _attach_dash_values(argv: list[str]) -> list[str]:
+    """'-G', '-staff' -> '-G-staff' (and '--group=-staff'), so argparse does
+    not take the value for an option."""
+    out: list[str] = []
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        nxt = argv[i + 1] if i + 1 < len(argv) else ""
+        if arg in LIST_OPTIONS and nxt.startswith("-") and nxt not in ("-", "--"):
+            out.append(f"{arg}={nxt}" if arg.startswith("--") else arg + nxt)
+            i += 2
+            continue
+        out.append(arg)
+        i += 1
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format=f"{PROG}: %(levelname)s: %(message)s")
     parser = build_parser()
+    argv = _attach_dash_values(list(sys.argv[1:] if argv is None else argv))
     try:
         args, extra = parser.parse_known_args(argv)
         if extra and args.implemented:

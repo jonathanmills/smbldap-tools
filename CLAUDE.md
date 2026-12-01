@@ -73,19 +73,21 @@ To read the Perl reference implementation, use git history, e.g.
             __init__.py     # argparse tree + main(); config validate/show  (DONE, tested)
             common.py       # exit codes, load(), connect() (tests monkeypatch connect)
             read.py         # user/group show/list, legacy output formats  (DONE, tested)
-            write.py        # group add/del/mod, user add/del  (DONE, tested)
+            write.py        # group add/del/mod, user add/del/mod  (DONE, tested)
             passwd.py       # passwd (root and self-service modes)  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
         models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
         accounts.py         # user/computer creation (useradd logic), home dir creation  (DONE, tested)
         passwords.py        # userPassword hashes (libcrypt via ctypes), password-change plan  (DONE, tested)
+        usermod.py          # plan_user_mod (all checks) + apply_user_mod (writes)  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
         unit/conftest.py    # mock Samba domain via ldap3 MOCK_SYNC + config-file fixtures
         unit/test_ldap_client.py, test_samba.py, test_cli.py, test_models.py, test_cli_read.py,
         unit/test_models_groups.py, test_cli_write.py, test_cli_userdel.py,
-        unit/test_accounts.py, test_cli_useradd.py, test_passwords.py, test_cli_passwd.py
+        unit/test_accounts.py, test_cli_useradd.py, test_passwords.py, test_cli_passwd.py,
+        unit/test_usermod.py, test_cli_usermod.py
 
 ## CRITICAL workflow convention — backslash mangling
 
@@ -106,9 +108,9 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **286 passed, 0 failed** (config layer, ldap_client,
+Current status: **334 passed, 0 failed** (config layer, ldap_client,
 samba hashes/RIDs, models, CLI tree + shims, read commands, group writes,
-user add/del, passwd).
+user add/del/mod, passwd).
 
 Integration tests against a real slapd are planned but skipped unless
 `TEST_LDAP_URI` is set.
@@ -133,8 +135,10 @@ Integration tests against a real slapd are planned but skipped unless
   fall back from slave to master (with slave creds) when they differ.
 - Perl interpolated names into filters unescaped; we always escape
   (models.escape_filter), allowing "*" only for list templates.
-- ldap3 MOCK_SYNC quirk: a failed delete+add modify is NOT atomic in the
-  mock (it applies the add). Test swap conflicts with a fake session.
+- ldap3 MOCK_SYNC quirks: a failed delete+add modify is NOT atomic in the
+  mock (it applies the add) -- test swap conflicts with a fake session;
+  modify_dn with both a new RDN and new_superior ignores the new RDN --
+  hence Session.move() and Session.rename() are separate steps.
 
 - Write commands: validate everything first, then write as few operations
   as possible (group add = one LDAP add; group mod = one modify + optional
@@ -171,6 +175,8 @@ Integration tests against a real slapd are planned but skipped unless
 - Adding a command: write add_<x>_args(parser) + cmd_<x>(args) and register
   it in a COMMANDS dict (see cli/read.py); handlers get LDAP via
   common.connect(cfg, write=...) and wrap it in models.Directory.
+- List-valued options whose value may start with "-" are listed in
+  cli.LIST_OPTIONS; main() glues such values to the option before parsing.
 - Warnings go through logging (stderr "smbldap: WARNING: ..."); in tests
   assert them with caplog, not capsys.
 - Every subcommand accepts -?/--help; -h too unless the command uses -h
@@ -179,9 +185,11 @@ Integration tests against a real slapd are planned but skipped unless
 
 ## Next steps
 
-1. `user mod` (smbldap-usermod.pl, the largest script), then `populate`
-   and `user info` (self-service like passwd). Reuse the
+1. `populate` (smbldap-populate.pl: base OUs, sambaDomain, well-known
+   groups and accounts), then `user info` (self-service like passwd).
+2. Remaining Perl helpers in doc/ (migration scripts) were deleted; decide
+   with the user whether to port them. Reuse the
    group-command pattern: models method that validates first, thin CLI
    handler in cli/write.py.
-2. Integration tests against slapd, skipped unless TEST_LDAP_URI is set
+3. Integration tests against slapd, skipped unless TEST_LDAP_URI is set
    (the mock does not check schema, ACLs or modify atomicity).

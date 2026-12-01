@@ -23,8 +23,8 @@ contributors, which is no longer maintained. Existing configuration files
 | LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
 | `user show`, `user list`, `group show`, `group list` | done |
 | `group add`, `group del`, `group mod` | done |
-| `user add`, `user del`, `passwd` | done |
-| `user mod`, `user info`, `populate` | not implemented yet (exit code 3) |
+| `user add`, `user del`, `user mod`, `passwd` | done |
+| `user info`, `populate` | not implemented yet (exit code 3) |
 
 ## Installation
 
@@ -162,6 +162,36 @@ Differences:
 - As before, a normal user can change only their own password, binding as
   `uid=<login>,<usersdn>`; accounts in a sub-OU (`user add -o`) cannot use
   this yet. They do not need to be able to read `smbldap_bind.conf`.
+
+`user mod` (`smbldap-usermod`) accepts all the old short and long options.
+Differences:
+
+- All checks run first (user, uid, groups and their Samba mapping, `-G`
+  groups, SIDs, new name, dates, OUs); then the attributes are changed in
+  one LDAP modify, followed by the move/rename and the group updates. The
+  old script wrote option by option, so a late error left a partly
+  modified account.
+- Samba-only options on an account without Samba attributes are an error
+  (the old script printed "not a samba user" and carried on). `-e` still
+  sets only the shadow expiry on such accounts.
+- An invalid date is a usage error (exit 2) instead of a message followed
+  by the other changes.
+- Values starting with `-` work after `-G`, `-M`, `-O`, `-T` and `-Z`
+  (`-G -staff`, `-Z -title`), as before. A lone `-` now clears the list
+  (`-M -`); in the old script it removed nothing.
+- `-a` keeps `cn` and copies it to `displayName`; the old script rebuilt
+  `cn` from givenName and surname, which could replace "Bob" with "B".
+  `cn` is still rebuilt when `-N` or `-S` is given.
+- `-I`, `-J` and `-H` no longer reset `sambaPwdLastSet`, and `-B 1` only
+  removes the `X` flag from `sambaAcctFlags`.
+- `-r` renames sn/givenName/cn/displayName only when they equal the old
+  login and only if the attribute exists (the old script could add
+  `givenName` to accounts whose schema does not allow it, and its
+  givenName check never matched). `--ou` and `-r` can be combined.
+- `-u` with algorithmic RIDs also moves `sambaSID`, now after checking
+  that the new SID is free.
+- Root is not required; the LDAP credentials decide, as for the other
+  commands.
 
 ### Exit codes
 
