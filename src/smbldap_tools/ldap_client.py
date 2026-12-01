@@ -19,7 +19,7 @@ from ldap3 import (ALL, AUTO_BIND_NO_TLS, AUTO_BIND_TLS_BEFORE_BIND, BASE, LEVEL
                    MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE, SUBTREE, Connection, Server,
                    Tls)
 from ldap3.core.exceptions import LDAPException
-from ldap3.utils.dn import to_dn
+from ldap3.utils.dn import parse_dn, to_dn
 
 from .config import Config
 from .config.secrets import SecretStr
@@ -99,6 +99,15 @@ class Entry:
         return name.lower() in {v.lower() for v in self.values("objectClass")}
 
 
+def split_dn(dn: str) -> list[tuple[str, str]]:
+    """'ou=Users,dc=x' -> [('ou', 'Users'), ('dc', 'x')]. Values stay
+    escaped (see models.unescape_rdn_value). ValueError for a bad DN."""
+    try:
+        return [(attr, value) for attr, value, _ in parse_dn(dn)]
+    except LDAPException as exc:
+        raise ValueError(f"invalid DN {dn!r}: {exc}") from exc
+
+
 def _decode(raw: bytes) -> str:
     return raw.decode("utf-8", errors="surrogateescape")
 
@@ -165,6 +174,10 @@ class Session:
             return False
         raise self._fail(f"modify {attr} of {dn}")
 
+
+    def exists(self, dn: str) -> bool:
+        return bool(self.search(dn, "(objectClass=*)", scope="base", attrs=["1.1"],
+                                missing_ok=True))
 
     def is_single_valued(self, attr: str) -> bool | None:
         """SINGLE-VALUE flag of `attr` from the server schema; None if the

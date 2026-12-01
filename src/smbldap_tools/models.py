@@ -82,6 +82,26 @@ def escape_rdn_value(value: str) -> str:
     return "".join(out)
 
 
+def unescape_rdn_value(value: str) -> str:
+    """Inverse of escape_rdn_value: BS+char and BS+two hex digits."""
+    out = bytearray()
+    i = 0
+    while i < len(value):
+        ch = value[i]
+        if ch == BS and i + 1 < len(value):
+            pair = value[i + 1:i + 3]
+            if len(pair) == 2 and all(c in "0123456789abcdefABCDEF" for c in pair):
+                out.append(int(pair, 16))
+                i += 3
+                continue
+            out += value[i + 1].encode("utf-8")
+            i += 2
+            continue
+        out += ch.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", errors="replace")
+
+
 def local_gid_exists(gid: int) -> bool:
     """True if the system (NSS: /etc/group, nss_ldap, sssd...) knows this gid.
     The Perl tools checked getgrgid() the same way."""

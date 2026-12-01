@@ -2,13 +2,20 @@
 # Copyright (C) 2001-2002 IDEALX and contributors.
 # Licensed under GPL-2.0-or-later; see COPYING.
 
-r"""Parser for the legacy shell-style smbldap.conf format.
+"""Parser for the legacy shell-style smbldap.conf format.
 
-Grammar per line:  key="value"   (double quotes, backslash escapes honored)
-                   key='value'   (literal)
-                   key=value     (unquoted)
-Lines starting with # and trailing " # comment" outside quotes are ignored.
-No eval, no includes, no command execution — deliberately unlike the Perl original.
+Same rules as the Perl read_parameter(), so existing files mean the same:
+
+    key="value"   everything between the first and the LAST double quote,
+                  taken literally: no escape processing, so a UNC path
+                  such as userSmbHome="<bs><bs>PDC-SRV<bs>%U" keeps all its
+                  backslashes (<bs>), and passwords may contain them
+    key='value'   the same with single quotes
+    key=value     unquoted: the rest of the line, minus a " # comment"
+
+Lines whose first non-blank character is "#" or ";" are comments; text
+after the closing quote is ignored. No eval, no includes, no command
+execution.
 """
 from __future__ import annotations
 
@@ -19,7 +26,6 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 BS = chr(92)    # backslash, built without a literal backslash in source
-NL = chr(10)    # newline
 TAB = chr(9)    # tab
 WS = BS + "s"   # the two-character regex sequence backslash-s
 
@@ -33,56 +39,37 @@ class ConfigParseError(ValueError):
 
 
 def _strip_comment(text: str) -> str:
-    quote = None
-    escaped = False
+    """Drop a ' # comment' (a "#" at the start or after whitespace)."""
     for i, ch in enumerate(text):
-        if escaped:
-            escaped = False
-        elif ch == BS and quote == '"':
-            escaped = True
-        elif quote:
-            if ch == quote:
-                quote = None
-        elif ch in ('"', "'"):
-            quote = ch
-        elif ch == "#" and (i == 0 or text[i - 1] in (" ", TAB)):
+        if ch == "#" and (i == 0 or text[i - 1] in (" ", TAB)):
             return text[:i]
     return text
 
 
-_DQ_ESCAPES = {'"': '"', BS: BS, "$": "$", "n": NL, "t": TAB}
-
-
-def _unquote(value: str) -> str:
-    value = value.strip()
-    if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
-        inner, out, i = value[1:-1], [], 0
-        while i < len(inner):
-            if inner[i] == BS and i + 1 < len(inner):
-                out.append(_DQ_ESCAPES.get(inner[i + 1], inner[i + 1]))
-                i += 2
-            else:
-                out.append(inner[i])
-                i += 1
-        return "".join(out)
-    if len(value) >= 2 and value[0] == "'" and value[-1] == "'":
-        return value[1:-1]
-    return value
+def _value(rest: str) -> str | None:
+    """The value part after '='; None if a quote is never closed."""
+    rest = rest.strip()
+    if rest[:1] in ('"', "'"):
+        quote = rest[0]
+        end = rest.rfind(quote)
+        if end == 0:
+            return None
+        return rest[1:end]
+    return _strip_comment(rest).strip()
 
 
 def parse_text(text: str, source: str = "<string>") -> dict[str, str]:
     result: dict[str, str] = {}
     for line_no, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        line = _strip_comment(line).strip()
-        if not line:
+        if not line or line[0] in "#;":
             continue
         m = _KEY_RE.match(line)
         if not m:
             raise ConfigParseError(source, line_no, raw, 'expected key="value"')
-        key, value = m.group(1), _unquote(m.group(2))
+        key, value = m.group(1), _value(m.group(2))
+        if value is None:
+            raise ConfigParseError(source, line_no, raw, "unterminated quote")
         if key in result:
             log.warning("%s:%d: duplicate key %r, last value wins", source, line_no, key)
         result[key] = value

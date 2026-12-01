@@ -19,11 +19,22 @@ def test_double_quoted_and_comment():
     assert cfg == {"SID": "S-1-5-21-1-2-3-4"}
 
 
-def test_escapes_inside_double_quotes():
-    # config line contains literal backslashes: salt="$1$%.8s \\ \"q"
-    line = 'salt="$1$%.8s ' + BS + BS + ' ' + BS + '"q"'
-    cfg = parse_text(L(line))
-    assert cfg["salt"] == '$1$%.8s ' + BS + ' "q'
+def test_double_quoted_values_are_literal_like_perl():
+    # userSmbHome="<bs><bs>PDC-SRV<bs>%U" must keep every backslash (UNC path)
+    unc = BS + BS + "PDC-SRV" + BS + "%U"
+    cfg = parse_text(L('userSmbHome="' + unc + '"', 'pw="se' + BS + 'cret"'))
+    assert cfg == {"userSmbHome": unc, "pw": "se" + BS + "cret"}
+
+
+def test_quoted_value_runs_to_last_quote():
+    cfg = parse_text(L('a="x"y"', 'b="has # hash"  # comment', "c='it's'"))
+    assert cfg == {"a": 'x"y', "b": "has # hash", "c": "it's"}
+
+
+def test_semicolon_comment_and_unterminated_quote():
+    assert parse_text(L("; old-style comment", 'a="1"')) == {"a": "1"}
+    with pytest.raises(ConfigParseError, match="unterminated quote"):
+        parse_text(L('a="oops'))
 
 
 def test_single_quotes_are_literal():

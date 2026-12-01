@@ -19,11 +19,10 @@ from ..config import ConfigError, ConfigParseError
 from ..ldap_client import LdapError
 from ..models import ModelError
 from ..passwords import PasswordError
-from . import passwd, read, write
+from . import passwd, populate, read, write
 from .common import (EXIT_CONFIG, EXIT_LDAP, EXIT_NOT_IMPLEMENTED, EXIT_OK,  # noqa: F401
                      PROG, load)
 
-BS = chr(92)
 
 # (group, action, help). group None = top-level command.
 COMMANDS: tuple[tuple[str | None, str, str], ...] = (
@@ -60,9 +59,8 @@ def cmd_config_validate(args: argparse.Namespace) -> int:
 
 
 def _quote(value: str) -> str:
-    """Render a value in the legacy double-quoted form the parser reads back."""
-    for ch in (BS, '"', "$"):
-        value = value.replace(ch, BS + ch)
+    """Render a value in the legacy double-quoted form. Quoted values are
+    literal up to the last quote on the line, so no escaping is needed."""
     return '"' + value + '"'
 
 
@@ -89,7 +87,8 @@ def _no_args(p: argparse.ArgumentParser) -> None:
 
 
 #: Commands implemented in the read/write/passwd modules: key -> (adder, handler).
-_MODULE_COMMANDS = {**read.COMMANDS, **write.COMMANDS, **passwd.COMMANDS}
+_MODULE_COMMANDS = {**read.COMMANDS, **write.COMMANDS, **passwd.COMMANDS,
+                    **populate.COMMANDS}
 
 #: (group, action) -> handler. Tests may add entries.
 IMPLEMENTED = {

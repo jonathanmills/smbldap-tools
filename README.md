@@ -23,8 +23,8 @@ contributors, which is no longer maintained. Existing configuration files
 | LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
 | `user show`, `user list`, `group show`, `group list` | done |
 | `group add`, `group del`, `group mod` | done |
-| `user add`, `user del`, `user mod`, `passwd` | done |
-| `user info`, `populate` | not implemented yet (exit code 3) |
+| `user add`, `user del`, `user mod`, `passwd`, `populate` | done |
+| `user info` | not implemented yet (exit code 3) |
 
 ## Installation
 
@@ -193,6 +193,23 @@ Differences:
 - Root is not required; the LDAP credentials decide, as for the other
   commands.
 
+`populate` (`smbldap-populate`, options `-a -b -e -g -i -k -l -m -r -R -u`)
+creates the same tree as before. Differences:
+
+- Running it again never resets anything: existing entries are skipped.
+  The old script overwrote the ID pool entry on every run, resetting the
+  uid/gid counters (and, with the default pool in the sambaDomain entry,
+  the RID counter). If the pool entry exists without the `sambaUnixIdPool`
+  class, only the class and missing counters are added.
+- New option `--no-admin-password` skips the final password prompt (for
+  scripted setups); the old script always ran `smbldap-passwd`.
+- The administrator gets the standard "no password" hash markers (32 `X`)
+  until its password is set; the guest keeps Samba's `NO PASSWORD...`
+  marker and is disabled, as before.
+- `-e` (export) works without `smbldap_bind.conf` and never connects.
+- LDIF import (`-i`) supports plain add records (base64 values, folded
+  lines, comments); change records and `:<` URL values are rejected.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -231,13 +248,25 @@ Environment variables:
 | `SMBLDAP_SMB_CONF` or `SMB_CONF_PATH` | path to Samba's `smb.conf` (default `/etc/samba/smb.conf`) |
 | `SMBLDAP_SAMBA_BINDIR` | directory of the Samba binaries (default `/usr/bin`) |
 
+Values are read exactly as the Perl version read them: a quoted value is
+everything between the first and the last quote on the line, taken
+literally (no backslash escapes), so UNC paths such as
+`userSmbHome="\\PDC-SRV\%U"` and passwords containing backslashes work
+unchanged. Unquoted values end at a ` # comment`. Lines starting with `#`
+or `;` are comments.
+
 Differences from the Perl parser:
 
 - The file is parsed, never evaluated as Perl code.
+- A quote that is never closed is an error.
 - `password_hash` and `password_crypt_salt_format` are still accepted, with a
   warning, as the old names of `hash_encrypt` and `crypt_salt_format`.
 - `${name}` references to other keys are expanded; circular references are an
-  error.
+  error, and an unknown name is left as it is (Perl replaced it by the bare
+  name). `$name` without braces is not expanded, as before.
+- `sambaUnixIdPooldn` defaults to the `sambaDomainName=<sambaDomain>,<suffix>`
+  entry, as before. Unlike the Perl version, settings are not read from
+  Samba's `smb.conf` as a fallback; put them in `smbldap.conf`.
 - Old-style server settings still work: a bare host name in
   `masterLDAP`/`slaveLDAP` with `masterPort`/`slavePort`, and `ldapSSL="1"`
   for ldaps. If the slave server cannot be reached, the master is used, as

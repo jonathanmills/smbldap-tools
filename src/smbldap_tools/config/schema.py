@@ -60,13 +60,12 @@ HASH_SCHEMES = ("CLEARTEXT", "CRYPT", "MD5", "SMD5", "SHA", "SSHA")
 DN_FIELDS = ("usersdn", "computersdn", "groupsdn", "idmapdn", "sambaUnixIdPooldn")
 
 _SID_RE = re.compile("^S-1-5-21(-" + D + "+){3}$")
-_VAR_RE = re.compile(
-    DOLLAR + BS + "{([A-Za-z_][A-Za-z0-9_]*)" + BS + "}|" + DOLLAR + "([A-Za-z_][A-Za-z0-9_]*)"
-)
+# Only ${name}, as in Perl's subst_configvar (a bare $name is left alone).
+_VAR_RE = re.compile(DOLLAR + BS + "{([A-Za-z_][A-Za-z0-9_]*)" + BS + "}")
 
 
 def interpolate(values: dict[str, str]) -> dict[str, str]:
-    """One pass of ${name}/$name substitution against config keys. Cycles are fatal."""
+    """${name} substitution against config keys. Cycles are fatal."""
     resolved: dict[str, str] = {}
 
     def resolve(name: str, stack: list[str]) -> str | None:
@@ -79,7 +78,7 @@ def interpolate(values: dict[str, str]) -> dict[str, str]:
             return None
         resolved[name] = _VAR_RE.sub(
             lambda m: (lambda r: r if r is not None else m.group(0))(
-                resolve(m.group(1) or m.group(2), stack + [name])
+                resolve(m.group(1), stack + [name])
             ),
             values[name],
         )
@@ -187,4 +186,12 @@ class SmbldapConfig:
             dn = getattr(cfg, f)
             if dn and not dn.lower().endswith(cfg.suffix.lower()):
                 setattr(cfg, f, f"{dn},{cfg.suffix}")
+        # Perl: the ID pool defaults to the sambaDomain entry
+        if not cfg.sambaUnixIdPooldn and cfg.sambaDomain:
+            cfg.sambaUnixIdPooldn = cfg.sambaDomaindn
         return cfg
+
+    @property
+    def sambaDomaindn(self) -> str:
+        """DN of the sambaDomain entry (not a config key; Perl computed it too)."""
+        return f"sambaDomainName={self.sambaDomain},{self.suffix}" if self.sambaDomain else ""

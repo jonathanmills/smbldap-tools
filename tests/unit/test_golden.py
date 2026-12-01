@@ -55,9 +55,10 @@ def test_golden_main_conf():
     assert cfg.shadowAccount == "1"
     assert cfg.defaultMaxPasswordAge == "45"
 
-    # Samba defaults (UNC paths contain backslashes; assert content, not exact escaping)
-    assert "PDC-SRV" in cfg.userSmbHome and "%U" in cfg.userSmbHome
-    assert "PDC-SRV" in cfg.userProfile and "%U" in cfg.userProfile
+    # Samba defaults: UNC paths keep their backslashes exactly (as in Perl)
+    bs = chr(92)
+    assert cfg.userSmbHome == bs + bs + "PDC-SRV" + bs + "%U"
+    assert cfg.userProfile == bs + bs + "PDC-SRV" + bs + "profiles" + bs + "%U"
     assert cfg.userHomeDrive == "H:"
     assert cfg.userScript == "logon.bat"
     assert cfg.mailDomain == "example.com"

@@ -28,7 +28,7 @@ CONFIG_LINES = [
     'computersdn="ou=Computers,${suffix}"',
     'groupsdn="ou=Groups"',
     'sambaUnixIdPooldn="sambaDomainName=${sambaDomain},${suffix}"',
-    'userGecos="Quote ' + BS + '" and dollar ' + BS + '$x"',
+    'userGecos="Quote " and dollar $x"',
 ]
 
 CONFIG = SmbldapConfig.from_dict({
