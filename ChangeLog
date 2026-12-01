@@ -1,14 +1,30 @@
 2026-12-01 <smbldap-tools Python port>
-	* Version 2.0.0 (in progress): rewrite in Python 3
-	* Remove the Perl scripts, smbldap_tools.pm, the autoconf build,
-	  the RPM spec file and the Perl migration scripts
-	* Keep the smbldap.conf / smbldap_bind.conf format; sample files
-	  moved to examples/
-	* New single command `smbldap` with subcommands; legacy smbldap-*
-	  names installed as aliases
-	* smbldap-config replaced by `smbldap config validate|show`
-	* LM hash: passwords longer than 14 characters get no LM hash
-	  instead of a hash of their first 14 characters
+	* New tag 2.0.0rc1: first release of the Python 3 rewrite (release
+	  candidate; packages are versioned 2.0.0~rc1)
+	* Rewrite in Python 3.10+ (ldap3, cryptography); the Perl scripts,
+	  smbldap_tools.pm, the autoconf build, the old RPM spec and the Perl
+	  migration scripts are removed
+	* One `smbldap` command with subcommands (user add/del/mod/show/list/
+	  info, group add/del/mod/show/list, passwd, populate, config
+	  validate/show); the smbldap-* names are installed as aliases and
+	  accept their old options; smbldap-config is replaced by
+	  `smbldap config validate|show`
+	* smbldap.conf / smbldap_bind.conf are read with the Perl rules
+	  (literal quoted values, ${name}); sample files moved to examples/
+	* Every change is checked first and written with as few LDAP
+	  operations as possible (no half-made accounts on late errors)
+	* Fixes over 0.9.11: LDAP filter values escaped; atomic uid/gid/RID
+	  allocation; populate no longer resets the ID counters; -B and
+	  defaultMaxPasswordAge keep disabled Samba accounts disabled;
+	  userinfo no longer renames accounts to their gecos name; homes
+	  made without a skeleton are owned by the user; slappasswd gets the
+	  password on stdin; LM hash: passwords longer than 14 characters get
+	  no LM hash instead of a hash of their first 14 characters
+	* New: SSSD cache invalidation (sss_cache) next to nscd; STARTTLS
+	  before bind; slave->master fallback; LDIF import/export in populate
+	* Packaging: make srpm/rpm/deb and in-container builds for EL9, EL10,
+	  Fedora, Debian 12/13 and Ubuntu 24.04
+	* Behaviour differences from the Perl tools are listed in README.md
 
 2016-05-10 <fumiyas at OSS Technology Corp., Japan>
 	* New tag 0.9.11

@@ -2,8 +2,9 @@
 # Copyright (C) 2001-2002 IDEALX and contributors.
 # Licensed under GPL-2.0-or-later; see COPYING.
 #
-# Template: `make srpm` / `make rpm` fill in @VERSION@, @DATE@ and
-# @PACKAGER@ (version from src/smbldap_tools/__init__.py).
+# Template: `make srpm` / `make rpm` fill in @VERSION@ (the Python version,
+# e.g. 2.0.0rc1, from src/smbldap_tools/__init__.py), @PKG_VERSION@ (its
+# RPM form, e.g. 2.0.0~rc1), @DATE@ and @PACKAGER@.
 #
 # Builds on Fedora, EL10 (RHEL/Rocky/Alma/Oracle 10) and EL9:
 # - Fedora / EL10: system python3 (3.12+); ldap3 from Fedora / EPEL 10.
@@ -28,7 +29,9 @@
 %bcond_without tests
 
 Name:           smbldap-tools
-Version:        @VERSION@
+%global upstream_version @VERSION@
+
+Version:        @PKG_VERSION@
 Release:        1%{?dist}
 Summary:        Manage Samba and POSIX users and groups stored in LDAP
 %if %{bundle_ldap3}
@@ -37,7 +40,7 @@ License:        GPL-2.0-or-later AND LGPL-3.0-or-later AND BSD-2-Clause
 License:        GPL-2.0-or-later
 %endif
 URL:            https://github.com/jonathanmills/smbldap-tools
-Source0:        %{name}-%{version}.tar.gz
+Source0:        %{name}-%{upstream_version}.tar.gz
 Source1:        https://files.pythonhosted.org/packages/py2.py3/l/ldap3/ldap3-%{ldap3_version}-py2.py3-none-any.whl
 Source2:        https://files.pythonhosted.org/packages/py3/p/pyasn1/pyasn1-%{pyasn1_version}-py3-none-any.whl
 BuildArch:      noarch
@@ -71,7 +74,7 @@ smbldap-tools; existing /etc/smbldap-tools configuration files keep
 working, and the old smbldap-* command names are installed as well.
 
 %prep
-%autosetup -n %{name}-%{version}
+%autosetup -n %{name}-%{upstream_version}
 
 %generate_buildrequires
 %if %{bundle_ldap3}
@@ -128,5 +131,5 @@ export PYTHONPATH=%{buildroot}%{python3_sitelib}:%{buildroot}%{python3_sitelib}/
 %config(noreplace) %attr(0600,root,root) %{_sysconfdir}/smbldap-tools/smbldap_bind.conf
 
 %changelog
-* @DATE@ @PACKAGER@ - @VERSION@-1
-- Package version @VERSION@ (see the ChangeLog file for details)
+* @DATE@ @PACKAGER@ - @PKG_VERSION@-1
+- Package version @PKG_VERSION@ (see the ChangeLog file for details)

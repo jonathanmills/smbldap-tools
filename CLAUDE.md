@@ -52,14 +52,14 @@ To read the Perl reference implementation, use git history, e.g.
 
 ## Repo layout (current state)
 
-    pyproject.toml          # name smbldap-tools v2.0.0, deps ldap3 + cryptography, entry points
+    pyproject.toml          # name smbldap-tools, version from __version__, deps ldap3 + cryptography
     README.md               # user-facing docs (status table, config, env vars)
     COPYING                 # verbatim GPLv2
     CONTRIBUTORS, ChangeLog # kept from the original (credits, history)
     examples/               # sample smbldap.conf + smbldap_bind.conf
     doc/                    # smb.conf/slapd templates, old manual (html/pdf)
     src/smbldap_tools/
-        __init__.py         # __version__ = "2.0.0"
+        __init__.py         # __version__ (the ONLY place the version is set)
         config/
             paths.py        # config file resolution + env overrides  (DONE, tested)
             parser.py       # legacy conf parser (DONE, tested)
@@ -140,6 +140,19 @@ Integration test layout (tests/integration/):
   "netavark", and builds need BUILDAH_ISOLATION=chroot.
 - Findings so far: ldap3 cannot verify certificates by IP SAN (use a DNS
   name with verify=require); everything else matched the mock-based tests.
+
+## Releases
+
+- Version scheme: PEP 440 in __version__ (2.0.0rc1, 2.0.0); packages use
+  Makefile PKG_VERSION = rc -> ~rc (2.0.0~rc1 sorts before 2.0.0 in RPM
+  and dpkg). Pre-releases use the rc form only.
+- Procedure: bump __version__ + ChangeLog entry in a PR; after merge, build
+  all targets with make rpm-in-container / deb-in-container from that
+  commit, write SHA256SUMS, tag vX on master and create the GitHub release
+  (prerelease for rc) with the tarball, SRPMs, RPMs and DEBs attached.
+  Debian/Ubuntu .debs share one file name, so release assets get a
+  distro suffix (e.g. ..._debian12_all.deb).
+- Released: 2.0.0rc1 (first release of the Python port, GitHub pre-release).
 
 ## Packaging facts (verified; keep)
 
