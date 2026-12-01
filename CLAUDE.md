@@ -12,12 +12,17 @@ verbatim GPLv2 text and must stay in the repo. Every source file carries a
 copyright header crediting "IDEALX and contributors". Do not add any other
 license.
 
-**Hard rule: no Perl remnants in the final repo.** The original `.pl` files,
-`configure.in`, `Makefile.in`, `smbldap-tools.spec`, `INFRA/`, `build/` are to
-be deleted from the working tree (they remain in git history / upstream).
-Exception: the *config file format* stays — existing
-`/etc/smbldap-tools/smbldap.conf` files on real servers must keep working.
-Only the parser is new code.
+**Hard rule: no Perl remnants in the repo.** (Done: the `.pl` scripts,
+`smbldap_tools.pl`, autoconf build, RPM spec, `INFRA`, `build/`, Perl
+migration scripts, `FILES`/`INSTALL`/`TODO`/old `README` were removed; they
+remain in git history / upstream.) Do not add Perl back. Exception: the
+*config file format* stays -- existing `/etc/smbldap-tools/smbldap.conf`
+files on real servers must keep working. Only the parser is new code.
+Sample configs live in `examples/`. `doc/` keeps the Samba/slapd templates
+and the old HTML/PDF manual (reference for legacy CLI options).
+To read the Perl reference implementation, use git history, e.g.
+`git show 30f08cb:smbldap_tools.pl` or `git show 30f08cb:smbldap-useradd.pl`
+(30f08cb = last pure-Perl commit, upstream 0.9.11).
 
 ## Decisions already made (do not re-litigate)
 
@@ -48,7 +53,11 @@ Only the parser is new code.
 ## Repo layout (current state)
 
     pyproject.toml          # name smbldap-tools v2.0.0, deps ldap3 + cryptography, entry points
+    README.md               # user-facing docs (status table, config, env vars)
     COPYING                 # verbatim GPLv2
+    CONTRIBUTORS, ChangeLog # kept from the original (credits, history)
+    examples/               # sample smbldap.conf + smbldap_bind.conf
+    doc/                    # smb.conf/slapd templates, old manual (html/pdf)
     src/smbldap_tools/
         __init__.py         # __version__ = "2.0.0"
         config/
@@ -87,7 +96,7 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **81 passed, 0 failed** (config layer, ldap_client with
+Current status: **82 passed, 0 failed** (config layer, ldap_client with
 mocked ldap3, samba hashes/RIDs, CLI tree + shims).
 
 Integration tests against a real slapd are planned but skipped unless
@@ -115,9 +124,7 @@ Integration tests against a real slapd are planned but skipped unless
 
 ## Next steps
 
-1. Delete the Perl files and autotools build (hard rule above); replace
-   README with a Python-era README.md.
-2. models.py: entry mapping, next uid/gid/RID allocation (sambaUnixIdPool,
+1. models.py: entry mapping, next uid/gid/RID allocation (sambaUnixIdPool,
    sambaNextRid), then implement `user show/list` and `group show/list`
    (read-only, slave connection) before any write operations.
-3. Integration tests against slapd, skipped unless TEST_LDAP_URI is set.
+2. Integration tests against slapd, skipped unless TEST_LDAP_URI is set.

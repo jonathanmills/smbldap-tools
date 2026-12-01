@@ -76,3 +76,10 @@ def test_golden_bind_conf():
     assert bind["masterPw"] == "secret"
     assert bind["slaveDN"] == bind["masterDN"]
     assert bind["slavePw"] == bind["masterPw"]
+
+def test_shipped_examples_load():
+    examples = GOLDEN.parent.parent / "examples"
+    cfg = SmbldapConfig.from_dict(parse_file(examples / "smbldap.conf"))
+    assert cfg.suffix == "dc=example,dc=com"
+    bind = parse_file(examples / "smbldap_bind.conf")
+    assert bind["masterDN"]
