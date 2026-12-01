@@ -74,16 +74,18 @@ To read the Perl reference implementation, use git history, e.g.
             common.py       # exit codes, load(), connect() (tests monkeypatch connect)
             read.py         # user/group show/list, legacy output formats  (DONE, tested)
             write.py        # group add/del/mod, user add/del  (DONE, tested)
+            passwd.py       # passwd (root and self-service modes)  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
         models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
         accounts.py         # user/computer creation (useradd logic), home dir creation  (DONE, tested)
+        passwords.py        # userPassword hashes (libcrypt via ctypes), password-change plan  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
         unit/conftest.py    # mock Samba domain via ldap3 MOCK_SYNC + config-file fixtures
         unit/test_ldap_client.py, test_samba.py, test_cli.py, test_models.py, test_cli_read.py,
         unit/test_models_groups.py, test_cli_write.py, test_cli_userdel.py,
-        unit/test_accounts.py, test_cli_useradd.py
+        unit/test_accounts.py, test_cli_useradd.py, test_passwords.py, test_cli_passwd.py
 
 ## CRITICAL workflow convention — backslash mangling
 
@@ -104,9 +106,9 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **251 passed, 0 failed** (config layer, ldap_client,
+Current status: **286 passed, 0 failed** (config layer, ldap_client,
 samba hashes/RIDs, models, CLI tree + shims, read commands, group writes,
-user add/del).
+user add/del, passwd).
 
 Integration tests against a real slapd are planned but skipped unless
 `TEST_LDAP_URI` is set.
@@ -149,8 +151,13 @@ Integration tests against a real slapd are planned but skipped unless
 - accounts.add_user takes callbacks for interactive/external steps
   (confirm_ous, smbpasswd, now) so it stays testable; anything the user
   types (e.g. -i password) is read in the CLI before add_user is called.
-- user add -P must be wired up once `passwd` exists (Perl: exec
-  smbldap-passwd [-B] [-p] user after creating the account).
+- user add -P calls main(["passwd", (-B), (-p), user]) after creating the
+  account (Perl exec'd smbldap-passwd the same way).
+- Non-root commands: load(args, require_bind=False) gives cfg.bind None;
+  bind as the user via common.connect_as. Root check: common.is_root();
+  tests patch it and common.current_login.
+- Python 3.13 has no crypt module: passwords.crypt() calls libcrypt via
+  ctypes; "*0"/"*1" results mean a rejected salt.
 
 ## CLI conventions
 
@@ -172,8 +179,8 @@ Integration tests against a real slapd are planned but skipped unless
 
 ## Next steps
 
-1. `passwd` (then enable `user add -P`), `user mod` (smbldap-usermod.pl is
-   the largest script), `populate`, `user info`. Reuse the
+1. `user mod` (smbldap-usermod.pl, the largest script), then `populate`
+   and `user info` (self-service like passwd). Reuse the
    group-command pattern: models method that validates first, thin CLI
    handler in cli/write.py.
 2. Integration tests against slapd, skipped unless TEST_LDAP_URI is set

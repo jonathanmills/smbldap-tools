@@ -20,12 +20,12 @@ EXIT_NOT_IMPLEMENTED = 3
 PROG = "smbldap"
 
 
-def load(args: argparse.Namespace) -> Config:
+def load(args: argparse.Namespace, require_bind: bool = True) -> Config:
     env = dict(os.environ)
     if getattr(args, "config", None):
         env["SMBLDAP_CONF"] = args.config
     try:
-        return load_config(env)
+        return load_config(env, require_bind=require_bind)
     except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"cannot read configuration: {exc}") from exc
 
@@ -49,3 +49,17 @@ def nscd_invalidate(cfg: Config, database: str) -> None:
                        stderr=subprocess.DEVNULL, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError):
         pass
+
+
+def is_root() -> bool:
+    return os.geteuid() == 0
+
+
+def current_login() -> str:
+    import pwd
+    return pwd.getpwuid(os.getuid()).pw_name
+
+
+def connect_as(cfg: Config, dn: str, password: str) -> Session:
+    """Bound session on the master as `dn` (tests replace this too)."""
+    return LdapClient(cfg).connect_as(dn, password)

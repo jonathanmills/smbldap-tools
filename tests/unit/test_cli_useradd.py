@@ -47,13 +47,6 @@ def test_user_add_samba_with_long_options(ldap, capsys):
     assert e.get("title") == "Dr"
 
 
-def test_user_add_P_not_implemented_creates_nothing(ldap, capsys):
-    rc, _, err = _run(capsys, "user", "add", "-P", "carol")
-    assert rc == 3 and "nothing was created" in err
-    assert _user(ldap, "carol") is None
-    assert ldap.calls == []
-
-
 @pytest.mark.parametrize("argv, message", [
     (["user", "add", "bad,name"], "illegal user name"),
     (["user", "add", "-Z", "novalue", "carol"], "expects name=value"),

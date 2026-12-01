@@ -58,3 +58,10 @@ def test_legacy_user_home_prefix():
     cfg = SmbldapConfig.from_dict({"suffix": "dc=x", "userHomePrefix": "/old",
                                    "userHome": "/new/%U"})
     assert cfg.userHome == "/new/%U"  # userHome wins
+
+
+def test_hash_encrypt_validated_and_normalised():
+    assert SmbldapConfig.from_dict({"suffix": "dc=x", "hash_encrypt": "ssha"}).hash_encrypt == "SSHA"
+    assert SmbldapConfig.from_dict({"suffix": "dc=x", "hash_encrypt": "EXOP"}).hash_encrypt == "exop"
+    with pytest.raises(ConfigError, match="hash_encrypt"):
+        SmbldapConfig.from_dict({"suffix": "dc=x", "hash_encrypt": "BCRYPT"})

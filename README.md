@@ -23,8 +23,8 @@ contributors, which is no longer maintained. Existing configuration files
 | LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
 | `user show`, `user list`, `group show`, `group list` | done |
 | `group add`, `group del`, `group mod` | done |
-| `user add`, `user del` | done (`user add -P` waits for `passwd`) |
-| `user mod/info`, `populate`, `passwd` | not implemented yet (exit code 3) |
+| `user add`, `user del`, `passwd` | done |
+| `user mod`, `user info`, `populate` | not implemented yet (exit code 3) |
 
 ## Installation
 
@@ -124,8 +124,6 @@ Differences:
   account is created with a single LDAP add. The old script created a bare
   account and then modified it several times, so a late error, such as an
   unknown `-G` group, left a half-made account.
-- `-P` is not available yet, because `smbldap passwd` is not written yet;
-  it fails before creating anything.
 - The `-i` password and the "create this OU?" question are asked before
   anything is written. Declining the OU exits with code 1 (the old script
   exited 0).
@@ -142,6 +140,28 @@ Differences:
 - `%U` is replaced everywhere in `userHome` and the Samba path settings,
   not only at its first occurrence.
 - `-n` is accepted and ignored, as before.
+
+`passwd` (`smbldap-passwd`, options `-s`, `-u`, `-B`, `-p`) differences:
+
+- `hash_encrypt` must be one of CLEARTEXT, CRYPT, MD5, SMD5, SHA, SSHA or
+  exop (any case); anything else is a config error at startup instead of a
+  failure halfway through. CRYPT uses the system's libcrypt, so every
+  `crypt_salt_format` the system supports works (`$1$`, `$5$`, `$6$`...).
+- With `with_slappasswd=1` the password is given to slappasswd on stdin,
+  not on its command line (where other users could see it in `ps`).
+- `-B` and `defaultMaxPasswordAge` only remove the `X` ("password never
+  expires") flag from `sambaAcctFlags`; the old script replaced the whole
+  value with `[U]`, which also re-enabled disabled (`D`) accounts.
+- The Samba and Unix parts are written in one LDAP modify.
+- `shadowLastChange`/`shadowMax` are only set on accounts that have the
+  `shadowAccount` object class (the old script failed on the others).
+- `-s` on an account without Samba attributes is an error message instead
+  of "Internal error"; `-s` and `-u` together are a usage error.
+- Empty new passwords are refused. A normal user giving `-p` gets an error
+  (it was silently ignored).
+- As before, a normal user can change only their own password, binding as
+  `uid=<login>,<usersdn>`; accounts in a sub-OU (`user add -o`) cannot use
+  this yet. They do not need to be able to read `smbldap_bind.conf`.
 
 ### Exit codes
 

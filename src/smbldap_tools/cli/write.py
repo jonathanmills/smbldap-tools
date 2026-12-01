@@ -264,7 +264,7 @@ def add_user_add_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("-F", "--sambaProfilePath", dest="profile_path", help="Samba profile path")
     p.add_argument("-H", "--sambaAcctFlags", dest="acct_flags", help="Samba account flags")
     p.add_argument("-P", dest="run_passwd", action="store_true",
-                   help="then set the password (needs 'smbldap passwd', not implemented yet)")
+                   help="then set the password (runs smbldap passwd)")
     p.add_argument("-p", dest="passwd_stdin", action="store_true",
                    help="with -P: read the password from stdin")
     p.add_argument("user", help="login name")
@@ -315,10 +315,6 @@ def _smbpasswd_runner(cfg):
 
 
 def cmd_user_add(args: argparse.Namespace) -> int:
-    if args.run_passwd:
-        print(f"{common.PROG}: -P needs 'smbldap passwd', which is not implemented yet; "
-              "nothing was created", file=sys.stderr)
-        return common.EXIT_NOT_IMPLEMENTED
     kind = ("trust" if args.trust else "workstation-samba" if args.workstation_samba
             else "workstation" if args.workstation else "user")
     try:
@@ -357,6 +353,7 @@ def cmd_user_add(args: argparse.Namespace) -> int:
         if args.wait:
             time.sleep(args.wait)
         return common.EXIT_OK
+    rc = common.EXIT_OK
     if args.create_home:
         try:
             mode = int(cfg.values.userHomeDirectoryMode, 8)
@@ -370,7 +367,16 @@ def cmd_user_add(args: argparse.Namespace) -> int:
         except OSError as exc:
             raise ModelError(f"user {name} was created, but creating the home "
                              f"directory {result.home} failed: {exc}") from exc
-    return common.EXIT_OK
+    if args.run_passwd:
+        # Perl exec'd smbldap-passwd [-B] [-p] user; same options here.
+        from . import main
+        argv = (["-c", args.config] if args.config else []) + ["passwd"]
+        if args.must_change:
+            argv.append("-B")
+        if args.passwd_stdin:
+            argv.append("-p")
+        rc = main(argv + [name])
+    return rc
 
 
 #: (group, action) -> (argument adder, handler)

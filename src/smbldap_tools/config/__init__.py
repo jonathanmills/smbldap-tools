@@ -20,11 +20,16 @@ __all__ = ["Config", "ConfigError", "ConfigParseError", "ConfigPaths",
 @dataclass(frozen=True)
 class Config:
     values: SmbldapConfig
-    bind: BindCredentials
+    bind: BindCredentials | None  # None only with require_bind=False
     paths: ConfigPaths
 
 
-def load_config(env: dict | None = None, paths: ConfigPaths | None = None) -> Config:
+def load_config(env: dict | None = None, paths: ConfigPaths | None = None,
+                require_bind: bool = True) -> Config:
+    """Load smbldap.conf and the bind credentials. With require_bind=False
+    (a normal user changing their own password, who cannot read the
+    root-only smbldap_bind.conf) missing or unreadable credentials give
+    bind=None instead of an error."""
     env = os.environ if env is None else env
     paths = paths or resolve_paths(env)
     if not paths.main_conf.is_file():
@@ -36,5 +41,10 @@ def load_config(env: dict | None = None, paths: ConfigPaths | None = None) -> Co
             f"configuration file not found; {where} (set SMBLDAP_CONF to override)"
         )
     values = SmbldapConfig.from_dict(parse_file(paths.main_conf))
-    bind = load_bind_credentials(paths, env)
+    try:
+        bind = load_bind_credentials(paths, env)
+    except (ConfigError, OSError):
+        if require_bind:
+            raise
+        bind = None
     return Config(values, bind, paths)

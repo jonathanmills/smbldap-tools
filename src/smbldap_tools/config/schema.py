@@ -55,6 +55,8 @@ DEFAULTS = {
     "nscd": "/usr/sbin/nscd",
 }
 
+HASH_SCHEMES = ("CLEARTEXT", "CRYPT", "MD5", "SMD5", "SHA", "SSHA")
+
 DN_FIELDS = ("usersdn", "computersdn", "groupsdn", "idmapdn", "sambaUnixIdPooldn")
 
 _SID_RE = re.compile("^S-1-5-21(-" + D + "+){3}$")
@@ -166,6 +168,13 @@ class SmbldapConfig:
             raise ConfigError(f"verify must be none|optional|require, got {cfg.verify!r}")
         if cfg.ldapTLS not in {"0", "1"}:
             raise ConfigError(f"ldapTLS must be 0 or 1, got {cfg.ldapTLS!r}")
+        if cfg.hash_encrypt.lower() == "exop":
+            cfg.hash_encrypt = "exop"
+        elif cfg.hash_encrypt.upper() in HASH_SCHEMES:
+            cfg.hash_encrypt = cfg.hash_encrypt.upper()
+        else:
+            raise ConfigError(f"hash_encrypt must be one of {', '.join(HASH_SCHEMES)} "
+                              f"or exop, got {cfg.hash_encrypt!r}")
         if cfg.ldapSSL not in {"0", "1", ""}:
             raise ConfigError(f"ldapSSL must be 0 or 1, got {cfg.ldapSSL!r}")
         for key in ("slavePort", "masterPort"):

@@ -196,6 +196,13 @@ class Session:
         if not self.conn.modify(dn, spec):
             raise self._fail(f"modify {dn}")
 
+    def password_exop(self, dn: str, new: str, old: str | None = None) -> None:
+        """RFC 3062 Password Modify: the server hashes and stores the password."""
+        ok = self.conn.extend.standard.modify_password(user=dn, old_password=old,
+                                                       new_password=new)
+        if not ok:
+            raise self._fail(f"password modify for {dn}")
+
     def rename(self, dn: str, new_rdn: str) -> str:
         """Change the RDN, keeping the parent; returns the new DN."""
         if not self.conn.modify_dn(dn, new_rdn, delete_old_dn=True):
@@ -240,6 +247,11 @@ class LdapClient:
         conn = Connection(self._server(uri), user=dn, password=pw.reveal(),
                           auto_bind=AUTO_BIND_TLS_BEFORE_BIND if starttls else AUTO_BIND_NO_TLS)
         return Session(conn, self._cfg.scope)
+
+    def connect_as(self, dn: str, password: str, master: bool = True) -> Session:
+        """Bind as an arbitrary DN (e.g. a user changing their own password)."""
+        uri = self.master_uri if master else self.slave_uri
+        return self._connect(uri, dn, SecretStr(password))
 
     def connect_master(self) -> Session:  # write operations
         return self._connect(self.master_uri, self._creds.master_dn, self._creds.master_pw)

@@ -18,7 +18,8 @@ from .. import __version__
 from ..config import ConfigError, ConfigParseError
 from ..ldap_client import LdapError
 from ..models import ModelError
-from . import read, write
+from ..passwords import PasswordError
+from . import passwd, read, write
 from .common import (EXIT_CONFIG, EXIT_LDAP, EXIT_NOT_IMPLEMENTED, EXIT_OK,  # noqa: F401
                      PROG, load)
 
@@ -87,18 +88,21 @@ def _no_args(p: argparse.ArgumentParser) -> None:
     pass
 
 
+#: Commands implemented in the read/write/passwd modules: key -> (adder, handler).
+_MODULE_COMMANDS = {**read.COMMANDS, **write.COMMANDS, **passwd.COMMANDS}
+
 #: (group, action) -> handler. Tests may add entries.
 IMPLEMENTED = {
     ("config", "validate"): cmd_config_validate,
     ("config", "show"): cmd_config_show,
-    **{key: handler for key, (_, handler) in {**read.COMMANDS, **write.COMMANDS}.items()},
+    **{key: handler for key, (_, handler) in _MODULE_COMMANDS.items()},
 }
 
 #: (group, action) -> function adding that command's arguments.
 ARGUMENTS = {
     ("config", "validate"): _no_args,
     ("config", "show"): _no_args,
-    **{key: adder for key, (adder, _) in {**read.COMMANDS, **write.COMMANDS}.items()},
+    **{key: adder for key, (adder, _) in _MODULE_COMMANDS.items()},
 }
 
 
@@ -166,6 +170,6 @@ def main(argv: list[str] | None = None) -> int:
     except LdapError as exc:
         print(f"{PROG}: LDAP error: {exc}", file=sys.stderr)
         return EXIT_LDAP
-    except ModelError as exc:
+    except (ModelError, PasswordError) as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
         return EXIT_LDAP
