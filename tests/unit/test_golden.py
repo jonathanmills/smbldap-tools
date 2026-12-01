@@ -1,3 +1,7 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+
 """Golden tests: the shipped legacy config files must parse to the expected values.
 
 This is the backwards-compatibility guarantee: if these pass, existing

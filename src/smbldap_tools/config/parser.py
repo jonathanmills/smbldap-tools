@@ -1,3 +1,7 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+
 r"""Parser for the legacy shell-style smbldap.conf format.
 
 Grammar per line:  key="value"   (double quotes, backslash escapes honored)
@@ -39,14 +43,14 @@ def _strip_comment(text: str) -> str:
         elif quote:
             if ch == quote:
                 quote = None
-        elif ch in "\"'":
+        elif ch in ('"', "'"):
             quote = ch
         elif ch == "#" and (i == 0 or text[i - 1] in (" ", TAB)):
             return text[:i]
     return text
 
 
-_DQ_ESCAPES = {'"': '"', BS + BS: BS, "$": "$", "n": NL, "t": TAB}
+_DQ_ESCAPES = {'"': '"', BS: BS, "$": "$", "n": NL, "t": TAB}
 
 
 def _unquote(value: str) -> str:

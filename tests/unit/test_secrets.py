@@ -1,3 +1,7 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+
 import pytest
 
 from pathlib import Path
@@ -5,7 +9,7 @@ from pathlib import Path
 from smbldap_tools.config import load_config
 from smbldap_tools.config.paths import ConfigPaths
 from smbldap_tools.config.schema import ConfigError
-from smbldap_tools.config.secrets import load_bind_credentials
+from smbldap_tools.config.secrets import SecretStr, load_bind_credentials
 
 NL = chr(10)
 
@@ -25,6 +29,17 @@ def test_bind_conf_loaded_and_redacted(tmp_path):
     assert creds.master_dn == 'cn=Manager,dc=example,dc=com'
     assert 's3cret' not in repr(creds)
     assert str(creds.master_pw) == '<redacted>'
+
+
+def test_secretstr_redacts_everywhere_but_reveal():
+    s = SecretStr('hunter2')
+    assert repr(s) == '<redacted>'
+    assert str(s) == '<redacted>'
+    assert f'{s}' == '<redacted>'
+    assert '{}'.format(s) == '<redacted>'
+    assert '%s' % s == '<redacted>'
+    assert s.reveal() == 'hunter2'
+    assert type(s.reveal()) is str
 
 
 def test_env_credentials_take_precedence(tmp_path):

@@ -57,7 +57,7 @@ Only the parser is new code.
             schema.py       # SmbldapConfig dataclass, defaults, validation, interpolate()  (DONE)
             secrets.py      # bind credentials, redaction, 0600 warning  (DONE, tested)
             __init__.py     # load_config() public API  (DONE, tested)
-        ldap_client.py      # ldap3 wrapper: master/slave conns, TLS, scope  (written, untested vs server)
+        ldap_client.py      # ldap3 wrapper: master/slave conns, STARTTLS/ldaps, scope  (mock-tested, untested vs server)
         samba.py            # NT/LM hashes, SID/RID math  (TO WRITE — code below)
         cli/
             __init__.py     # argparse tree + main()  (TO WRITE)
@@ -87,8 +87,8 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     pytest -q
 
-Current status: **21 passed, 0 failed** (config layer complete: parser,
-schema, paths, secrets, golden compat tests).
+Current status: **30 passed, 0 failed** (config layer complete: parser,
+schema, paths, secrets, golden compat tests; ldap_client mocked tests).
 
 Integration tests against a real slapd are planned but skipped unless
 `TEST_LDAP_URI` is set.
