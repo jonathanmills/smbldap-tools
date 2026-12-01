@@ -23,8 +23,8 @@ contributors, which is no longer maintained. Existing configuration files
 | LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
 | `user show`, `user list`, `group show`, `group list` | done |
 | `group add`, `group del`, `group mod` | done |
-| `user del` | done |
-| `user add/mod/info`, `populate`, `passwd` | not implemented yet (exit code 3) |
+| `user add`, `user del` | done (`user add -P` waits for `passwd`) |
+| `user mod/info`, `populate`, `passwd` | not implemented yet (exit code 3) |
 
 ## Installation
 
@@ -115,6 +115,33 @@ The group commands keep the old options. Differences:
 - `-r` deletes in Python and does not follow a symlinked home directory;
   `-R` still runs `rm -ri`.
 - Both the passwd and the group nscd caches are flushed.
+
+`user add` (`smbldap-useradd`) accepts all the old short and long options.
+Differences:
+
+- Everything is checked before anything is written (existing name, uid,
+  primary and `-G` groups, Samba group mapping, SID clashes), and the
+  account is created with a single LDAP add. The old script created a bare
+  account and then modified it several times, so a late error, such as an
+  unknown `-G` group, left a half-made account.
+- `-P` is not available yet, because `smbldap passwd` is not written yet;
+  it fails before creating anything.
+- The `-i` password and the "create this OU?" question are asked before
+  anything is written. Declining the OU exits with code 1 (the old script
+  exited 0).
+- `-m` requires root. Home directories made without a skeleton are now
+  owned by the new user (the old script left them owned by root).
+- User names may contain letters, digits, `_`, `.`, inner spaces and
+  hyphens, and a trailing `$` for computers. The old check meant the same
+  but accidentally allowed most punctuation.
+- `-w` (POSIX-only computer account) no longer requires the computer
+  group to be mapped to a Samba SID. Samba computer accounts get the
+  primary group SID of their actual group instead of a hard-coded `-515`.
+- New Samba users get the standard "no password" hash markers (32 `X`)
+  instead of `XXX`.
+- `%U` is replaced everywhere in `userHome` and the Samba path settings,
+  not only at its first occurrence.
+- `-n` is accepted and ignored, as before.
 
 ### Exit codes
 

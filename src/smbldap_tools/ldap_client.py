@@ -166,6 +166,16 @@ class Session:
         raise self._fail(f"modify {attr} of {dn}")
 
 
+    def is_single_valued(self, attr: str) -> bool | None:
+        """SINGLE-VALUE flag of `attr` from the server schema; None if the
+        schema is not available (e.g. not read, or a mock server)."""
+        schema = getattr(self.conn.server, "schema", None)
+        types = getattr(schema, "attribute_types", None) if schema else None
+        if not types:
+            return None
+        definition = types.get(attr)
+        return bool(definition.single_value) if definition is not None else None
+
     # ------------------------------------------------------------- writes
 
     def add(self, dn: str, attrs: dict[str, list[str] | str]) -> None:

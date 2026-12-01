@@ -145,6 +145,10 @@ class SmbldapConfig:
                 log.warning("deprecated config key %r, use %r", key, new_key)
                 key = new_key
             values[key] = value
+        # 0.8.4 and older: userHomePrefix="/home" meant userHome="/home/%U".
+        prefix = values.pop("userHomePrefix", None)
+        if prefix is not None and "userHome" not in values:
+            values["userHome"] = prefix.rstrip("/") + "/%U"
         values = interpolate(values)
 
         known = set(cls.__dataclass_fields__) - {"extra"}

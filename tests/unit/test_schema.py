@@ -49,3 +49,12 @@ def test_legacy_port_and_ssl_keys_are_known_and_validated():
     for bad in ({"masterPort": "http"}, {"slavePort": "70000"}, {"ldapSSL": "yes"}):
         with pytest.raises(ConfigError):
             SmbldapConfig.from_dict({"suffix": "dc=x", **bad})
+
+
+def test_legacy_user_home_prefix():
+    cfg = SmbldapConfig.from_dict({"suffix": "dc=x", "userHomePrefix": "/export/home/"})
+    assert cfg.userHome == "/export/home/%U"
+    assert "userHomePrefix" not in cfg.extra
+    cfg = SmbldapConfig.from_dict({"suffix": "dc=x", "userHomePrefix": "/old",
+                                   "userHome": "/new/%U"})
+    assert cfg.userHome == "/new/%U"  # userHome wins
