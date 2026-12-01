@@ -199,12 +199,35 @@ Integration tests against a real slapd are planned but skipped unless
 ## Next steps
 
 1. Integration tests against a real slapd (schema, ACLs, modify atomicity,
-   STARTTLS), skipped unless TEST_LDAP_URI is set. Highest value now: the
-   mock does not check schemas, so e.g. object class / attribute mismatches
-   would only show up there.
-2. Perl read some settings from smb.conf as a fallback (get_parameter in
-   smbldap_tools.pl: suffix, usersdn, idmapdn, sambaDomain, SID via
-   `net getlocalsid`). Not ported; decide with the user.
-3. The Perl migration scripts (doc/migration_scripts) were deleted; decide
-   with the user whether to port them.
-4. Packaging: man pages / shell completion, a release (version, ChangeLog).
+   STARTTLS), skipped unless TEST_LDAP_URI is set. In progress.
+2. Backlog items below.
+
+## Backlog (requested by the user; not started)
+
+- **SSSD as a first-class cache layer.** The Perl tools (2014) only knew
+  nscd; in 2026 most systems run SSSD instead. Keep nscd support (config
+  key `nscd`, common.nscd_invalidate) but add equal support for SSSD:
+  after a change, invalidate the affected entries with `sss_cache`
+  (`-u <user>`, `-g <group>`, or `-E` for everything), configurable like
+  nscd (e.g. a `sss_cache` path key, "" disables) and skipped silently
+  when not installed. Prefer targeted invalidation (the user/group that
+  changed, including renamed ones and groups whose membership changed)
+  over flushing everything. Decide the config surface with the user.
+- **Trivial native packaging: `make rpm`, `make srpm`, `make deb`.**
+  - RPM: a new spec file (not the deleted Perl smbldap-tools.spec) that
+    builds on current Enterprise Linux (RHEL/Rocky/Alma/Oracle 8/9/10) and
+    Fedora with the modern Python macros (%pyproject_buildrequires,
+    %pyproject_wheel, %pyproject_install, %pyproject_save_files), correct
+    BuildRequires/Requires (python3-ldap3 -- EPEL on EL --,
+    python3-cryptography), License: GPL-2.0-or-later (SPDX), %license
+    COPYING, config files under /etc/smbldap-tools as %config(noreplace)
+    (bind file mode 0600). `make srpm` must produce an SRPM usable with
+    mock/koji/COPR.
+  - DEB: a debian/ directory for current Debian/Ubuntu using dh +
+    pybuild (pybuild-plugin-pyproject), Depends on python3-ldap3 and
+    python3-cryptography, conffiles for /etc/smbldap-tools.
+  - Both: version taken from one place (pyproject.toml / __version__),
+    install the legacy smbldap-* command names, man pages when they exist.
+  - Further, not yet scheduled: smb.conf fallback for settings (Perl
+    get_parameter / `net getlocalsid`); porting the migration scripts;
+    man pages and shell completion.
