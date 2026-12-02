@@ -96,7 +96,10 @@ smbldap [-c FILE] migrate unix-accounts|unix-groups|pwdump-accounts|pwdump-group
 smbldap [-c FILE] config validate|show
 ```
 
-`smbldap COMMAND --help` describes each one.
+`smbldap COMMAND --help` describes each one. The packages also install
+man pages (`man smbldap`, `man smbldap-user-add`, and the legacy names such
+as `man smbldap-useradd`) and bash completion for `smbldap` and every
+legacy command (subcommands, options, user and group names).
 
 ### Legacy command names
 
@@ -404,6 +407,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -e ".[dev]"
 make test               # unit tests, no LDAP server needed
+make docs PYTHON=.venv/bin/python   # after CLI changes: regenerate doc/man, doc/completion
 ```
 
 ### Integration tests against a real OpenLDAP server

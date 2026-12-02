@@ -32,7 +32,7 @@ PYASN1_WHL := pyasn1-0.6.5-py3-none-any.whl
 LDAP3_URL := https://files.pythonhosted.org/packages/py2.py3/l/ldap3/$(LDAP3_WHL)
 PYASN1_URL := https://files.pythonhosted.org/packages/py3/p/pyasn1/$(PYASN1_WHL)
 
-.PHONY: help test test-unit test-integration test-integration-in-container dist tarball spec rpm-sources srpm rpm
+.PHONY: help test test-unit test-integration test-integration-in-container docs dist tarball spec rpm-sources srpm rpm
 .PHONY: deb-source-tree deb rpm-in-container deb-in-container clean
 
 help:
@@ -40,6 +40,7 @@ help:
 	@echo '  make test                unit tests'
 	@echo '  make test-integration    integration tests against a slapd container (podman/docker)'
 	@echo '  make test-integration-in-container [RUNNER_IMAGE=...]   the same, pytest in a Linux container'
+	@echo '  make docs                regenerate doc/man and doc/completion from the CLI'
 	@echo '  make dist                source tarball in dist/'
 	@echo '  make srpm                source RPM in dist/ (needs rpmbuild, curl)'
 	@echo '  make rpm                 binary RPM in dist/ (on Fedora/EL with the build deps)'
@@ -61,6 +62,11 @@ test-integration:
 # so the CRYPT test is skipped by test-integration there).
 test-integration-in-container:
 	RUNNER_IMAGE=$(RUNNER_IMAGE) sh tests/integration/run-tests.sh -q
+
+# Man pages and bash completion are generated from the argparse tree and
+# committed; tests/unit/test_docs.py fails when they are out of date.
+docs:
+	PYTHONPATH=src $(PYTHON) -m smbldap_tools.cli.docs doc/man doc/completion/smbldap
 
 # ---------------------------------------------------------------- tarball
 

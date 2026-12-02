@@ -11,3 +11,7 @@ export PYBUILD_TEST_ARGS={dir}/tests/unit
 # the bind credentials file must not be world-readable
 execute_after_dh_fixperms:
 	chmod 0600 debian/smbldap-tools/etc/smbldap-tools/smbldap_bind.conf
+
+# bash completion for the legacy command names too
+execute_after_dh_install:
+	for cmd in debian/smbldap-tools/usr/bin/smbldap-*; do ln -s smbldap debian/smbldap-tools/usr/share/bash-completion/completions/$${cmd##*/}; done

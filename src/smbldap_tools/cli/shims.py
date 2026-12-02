@@ -23,6 +23,21 @@ def _shim(*prefix: str) -> Callable[[], int]:
     return run
 
 
+#: legacy command name -> subcommand path (also used for man pages and completion)
+LEGACY_NAMES: dict[str, tuple[str, ...]] = {
+    "smbldap-useradd": ("user", "add"), "smbldap-userdel": ("user", "del"),
+    "smbldap-usermod": ("user", "mod"), "smbldap-usershow": ("user", "show"),
+    "smbldap-userlist": ("user", "list"), "smbldap-userinfo": ("user", "info"),
+    "smbldap-groupadd": ("group", "add"), "smbldap-groupdel": ("group", "del"),
+    "smbldap-groupmod": ("group", "mod"), "smbldap-groupshow": ("group", "show"),
+    "smbldap-grouplist": ("group", "list"), "smbldap-populate": ("populate",),
+    "smbldap-passwd": ("passwd",),
+    "smbldap-migrate-unix-accounts": ("migrate", "unix-accounts"),
+    "smbldap-migrate-unix-groups": ("migrate", "unix-groups"),
+    "smbldap-migrate-pwdump-accounts": ("migrate", "pwdump-accounts"),
+    "smbldap-migrate-pwdump-groups": ("migrate", "pwdump-groups"),
+}
+
 useradd = _shim("user", "add")
 userdel = _shim("user", "del")
 usermod = _shim("user", "mod")

@@ -80,6 +80,7 @@ To read the Perl reference implementation, use git history, e.g.
             userinfo.py     # user info (chfn/chsh-like, root and self-service)  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
             migrate.py      # migrate unix-accounts|unix-groups|pwdump-accounts|pwdump-groups  (DONE, tested)
+            docs.py         # man pages + bash completion generated from the argparse tree  (DONE, tested)
         models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
         accounts.py         # user/computer creation (useradd logic), home dir creation  (DONE, tested)
         passwords.py        # userPassword hashes (libcrypt via ctypes), password-change plan  (DONE, tested)
@@ -119,7 +120,7 @@ broken files. RULES for all future code in this project:
     make test-integration     # slapd in a podman/docker container
     make test-integration-in-container   # pytest in a Linux container too (macOS)
 
-Current status: **416 unit tests passed**; **27 integration tests passed**
+Current status: **421 unit tests passed**; **27 integration tests passed**
 against OpenLDAP 2.6 (both a local slapd and the container via
 `make test-integration`, run with podman inside the cloud sandbox and on a
 Mac). macOS has no libcrypt: there the CRYPT tests skip themselves
@@ -283,6 +284,9 @@ Integration test layout (tests/integration/):
   creates accounts via main(["user", "add", ...]) and groups via
   main(["group", "add", ...]) like Perl exec'd the scripts. -a follows the
   domain's RID mode (populate's domain uses sambaNextRid).
+- Test helpers must not be named setup()/teardown() at module level:
+  pytest 7 (EL9/10, Debian 12, Ubuntu 24.04) runs them as nose-style hooks.
+- Legacy names live in cli.shims.LEGACY_NAMES (used by docs/completion).
 - Every subcommand accepts -?/--help; -h too unless the command uses -h
   itself (user show -h = human-readable, as in smbldap-usershow).
 - Output deviations from Perl are listed in README.md; keep that list current.
@@ -290,7 +294,7 @@ Integration test layout (tests/integration/):
 ## Next steps
 
 1. Possible next items: upgrade test from the distributions' Perl
-   smbldap-tools 0.9.x packages; man pages / shell completion; CI that runs
+   smbldap-tools 0.9.x packages; zsh completion; CI that runs
    the container builds and integration tests; integration tests against
    389-ds or a RHEL-family slapd; ldaps:// (port 636).
 2. Remaining backlog items below.
@@ -310,4 +314,9 @@ Integration test layout (tests/integration/):
   - ~~smb.conf fallback for settings~~ -- DONE (config/smbconf.py).
   - ~~Porting the migration scripts~~ -- DONE (`smbldap migrate ...`,
     shims smbldap-migrate-*; Perl shipped them only as %doc).
-  - Further, not yet scheduled: man pages and shell completion.
+  - ~~Man pages and shell completion~~ -- DONE: cli/docs.py generates
+    doc/man/*.8 (smbldap.8, one page per subcommand, .so aliases for the
+    legacy names) and doc/completion/smbldap (bash); output is COMMITTED
+    and test_docs.py fails when stale -> run `make docs` after any CLI
+    change. Packages install them (RPM %files, debian .manpages/.install;
+    completion symlinks for every smbldap-* binary).
