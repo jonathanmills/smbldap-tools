@@ -114,10 +114,15 @@ broken files. RULES for all future code in this project:
     pip install -e ".[dev]"
     make test                 # = pytest -q tests/unit
     make test-integration     # slapd in a podman/docker container
+    make test-integration-in-container   # pytest in a Linux container too (macOS)
 
-Current status: **383 unit tests passed**; **24 integration tests passed**
+Current status: **385 unit tests passed**; **24 integration tests passed**
 against OpenLDAP 2.6 (both a local slapd and the container via
-`make test-integration`, run with podman inside the cloud sandbox). Plain
+`make test-integration`, run with podman inside the cloud sandbox and on a
+Mac). macOS has no libcrypt: there the CRYPT tests skip themselves
+(passwords.crypt_available(); 4 unit, 1 integration), and
+`make test-integration-in-container` runs pytest in RUNNER_IMAGE
+(python:3.12-slim) with --network container:<slapd> to cover them. Plain
 `pytest` runs both directories; the integration tests skip themselves
 unless TEST_LDAP_URI is set.
 
@@ -238,7 +243,11 @@ Integration test layout (tests/integration/):
   uid=<user>,<usersdn>) and bind via common.connect_as. Root check: common.is_root();
   tests patch it and common.current_login.
 - Python 3.13 has no crypt module: passwords.crypt() calls libcrypt via
-  ctypes; "*0"/"*1" results mean a rejected salt.
+  ctypes; "*0"/"*1" results mean a rejected salt. macOS has no libcrypt
+  (CRYPT is a Linux-only feature; tests skip via crypt_available()).
+- Piping the tree into a container from macOS: use
+  COPYFILE_DISABLE=1 tar --no-xattrs, or GNU tar warns about
+  LIBARCHIVE.xattr headers (and ._ AppleDouble files appear).
 
 ## CLI conventions
 

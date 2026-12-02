@@ -16,6 +16,10 @@ from smbldap_tools.passwords import PasswordError, acct_flags, hash_password, pa
 
 NOW = 1_700_000_000
 
+# macOS has no libcrypt; the package builds run these tests on Linux.
+NEEDS_LIBCRYPT = pytest.mark.skipif(not passwords.crypt_available(),
+                                    reason="no libcrypt on this platform")
+
 
 # --------------------------------------------------------------- hashes
 
@@ -41,6 +45,7 @@ def test_salted_hashes_verify(scheme, algo, size):
 @pytest.mark.parametrize("fmt, prefix, length", [("$6$%.16s", "$6$", None),
                                                  ("$1$%.8s", "$1$", None),
                                                  ("%s", "", 13)])
+@NEEDS_LIBCRYPT
 def test_crypt_hashes_verify(fmt, prefix, length):
     value = hash_password("password", "CRYPT", fmt)
     assert value.startswith("{CRYPT}" + prefix)
@@ -54,10 +59,24 @@ def test_crypt_hashes_verify(fmt, prefix, length):
 def test_crypt_errors():
     with pytest.raises(PasswordError, match="bad crypt_salt_format"):
         hash_password("password", "CRYPT", "!!")      # no %s
-    with pytest.raises(PasswordError, match="rejected the salt"):
-        hash_password("password", "CRYPT", "!!%.0s")  # formats, but not a valid salt
     with pytest.raises(PasswordError, match="unknown password hash scheme"):
         hash_password("password", "ROT13")
+
+
+@NEEDS_LIBCRYPT
+def test_crypt_rejected_salt():
+    with pytest.raises(PasswordError, match="rejected the salt"):
+        hash_password("password", "CRYPT", "!!%.0s")  # formats, but not a valid salt
+
+
+def test_crypt_without_libcrypt(monkeypatch):
+    def no_library(name):
+        raise OSError(f"{name}: not found")
+    monkeypatch.setattr(passwords, "_libcrypt", None)
+    monkeypatch.setattr(passwords.ctypes, "CDLL", no_library)
+    assert not passwords.crypt_available()
+    with pytest.raises(PasswordError, match="need libcrypt, which was not found"):
+        hash_password("password", "CRYPT", "$6$%.16s")
 
 
 def test_slappasswd_gets_password_on_stdin(tmp_path):

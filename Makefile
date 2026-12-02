@@ -12,6 +12,7 @@
 PYTHON ?= python3
 PACKAGER ?= smbldap-tools build <build@localhost>
 IMAGE ?=
+RUNNER_IMAGE ?= docker.io/library/python:3.12-slim
 
 NAME := smbldap-tools
 VERSION := $(shell grep '^__version__' src/smbldap_tools/__init__.py | cut -d'"' -f2)
@@ -31,13 +32,14 @@ PYASN1_WHL := pyasn1-0.6.5-py3-none-any.whl
 LDAP3_URL := https://files.pythonhosted.org/packages/py2.py3/l/ldap3/$(LDAP3_WHL)
 PYASN1_URL := https://files.pythonhosted.org/packages/py3/p/pyasn1/$(PYASN1_WHL)
 
-.PHONY: help test test-unit test-integration dist tarball spec rpm-sources srpm rpm
+.PHONY: help test test-unit test-integration test-integration-in-container dist tarball spec rpm-sources srpm rpm
 .PHONY: deb-source-tree deb rpm-in-container deb-in-container clean
 
 help:
 	@echo 'smbldap-tools $(VERSION) (packages: $(PKG_VERSION))'
 	@echo '  make test                unit tests'
 	@echo '  make test-integration    integration tests against a slapd container (podman/docker)'
+	@echo '  make test-integration-in-container [RUNNER_IMAGE=...]   the same, pytest in a Linux container'
 	@echo '  make dist                source tarball in dist/'
 	@echo '  make srpm                source RPM in dist/ (needs rpmbuild, curl)'
 	@echo '  make rpm                 binary RPM in dist/ (on Fedora/EL with the build deps)'
@@ -45,7 +47,7 @@ help:
 	@echo '  make rpm-in-container [IMAGE=...]   RPMs built in a container (default Rocky 9)'
 	@echo '  make deb-in-container [IMAGE=...]   .debs built in a container (default Ubuntu 24.04)'
 	@echo '  make clean'
-	@echo 'Variables: PYTHON, PACKAGER ("Name <email>" for package changelogs), IMAGE'
+	@echo 'Variables: PYTHON, PACKAGER ("Name <email>" for package changelogs), IMAGE, RUNNER_IMAGE'
 
 test: test-unit
 
@@ -54,6 +56,11 @@ test-unit:
 
 test-integration:
 	PYTHON=$(PYTHON) sh tests/integration/run-tests.sh -q
+
+# The same tests with pytest in a Linux container too (macOS has no libcrypt,
+# so the CRYPT test is skipped by test-integration there).
+test-integration-in-container:
+	RUNNER_IMAGE=$(RUNNER_IMAGE) sh tests/integration/run-tests.sh -q
 
 # ---------------------------------------------------------------- tarball
 

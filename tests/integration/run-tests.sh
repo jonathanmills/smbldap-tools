@@ -13,6 +13,9 @@
 #   CONTAINER_ENGINE  podman or docker (default: whichever is installed, podman first)
 #   LDAP_TEST_PORT    host port (default: 3890)
 #   PYTHON            interpreter with smbldap-tools and pytest installed (default: python3)
+#   RUNNER_IMAGE      run pytest in a container of this image (with python3 and
+#                     pip, e.g. docker.io/library/python:3.12-slim) instead of
+#                     with PYTHON on the host; needed on macOS for the CRYPT test
 set -eu
 
 cd "$(dirname "$0")/../.."
@@ -59,5 +62,22 @@ until "$ENGINE" cp "$NAME:/var/lib/smbldap-test/tls/cert.pem" "$TMP/ca.pem" >/de
     sleep 1
 done
 
-echo "== running the integration tests"
-TEST_LDAP_URI="ldap://127.0.0.1:$PORT" TEST_LDAP_CAFILE="$TMP/ca.pem" "$PYTHON" -m pytest tests/integration "$@"
+if [ -z "${RUNNER_IMAGE:-}" ]; then
+    echo "== running the integration tests"
+    TEST_LDAP_URI="ldap://127.0.0.1:$PORT" TEST_LDAP_CAFILE="$TMP/ca.pem" "$PYTHON" -m pytest tests/integration "$@"
+    exit
+fi
+
+# Run pytest in a Linux container instead (for macOS: CRYPT needs libcrypt).
+# It shares slapd's network namespace, so the server is at 127.0.0.1:389;
+# the source and the certificate are copied in, the host tree stays clean.
+echo "== running the integration tests in $RUNNER_IMAGE"
+INNER='set -eu
+mkdir -p /src && cd /src && tar -xf -
+python3 -m pip install -q --disable-pip-version-check --root-user-action=ignore -e ".[dev]"
+TEST_LDAP_URI=ldap://127.0.0.1:389 TEST_LDAP_CAFILE=/src/ca.pem python3 -m pytest -p no:cacheprovider tests/integration "$@"'
+COPYFILE_DISABLE=1 tar --no-xattrs --exclude=./.venv --exclude=./build --exclude=./dist --exclude=./.git \
+    --exclude='*/__pycache__' --exclude='*.egg-info' --exclude=./.pytest_cache \
+    -cf - . -C "$TMP" ca.pem |
+    "$ENGINE" run --rm -i ${CONTAINER_RUN_ARGS:-} --network "container:$NAME" "$RUNNER_IMAGE" \
+        sh -c "$INNER" sh "$@"

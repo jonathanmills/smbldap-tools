@@ -374,6 +374,16 @@ entry written, password hashes (by binding with them), ACLs for the
 self-service commands, STARTTLS with certificate verification, and atomic
 counter updates under concurrency.
 
+On macOS there is no libcrypt, so the CRYPT password tests are skipped
+there (in the unit tests too). To run them all, use
+
+```bash
+make test-integration-in-container   # RUNNER_IMAGE=... (default python:3.12-slim)
+```
+
+which runs pytest in a Linux container sharing the slapd container's
+network. The package builds run the unit tests on Linux as well.
+
 Settings: `CONTAINER_ENGINE=docker`, `LDAP_TEST_PORT=...`,
 `PYTHON=/path/to/venv/python`, and extra pytest arguments after `--` when
 calling `tests/integration/run-tests.sh` directly.

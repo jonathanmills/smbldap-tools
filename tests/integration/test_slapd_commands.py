@@ -16,7 +16,7 @@ import pytest
 
 from slapd_helpers import (CAFILE, DOMAIN_SID, SUFFIX, URI, can_bind, directory, memory_config,
                            write_config)
-from smbldap_tools import samba
+from smbldap_tools import passwords, samba
 from smbldap_tools.cli import common, main
 from smbldap_tools.ldap_client import LdapClient, LdapError
 from smbldap_tools.models import Directory
@@ -111,7 +111,13 @@ def test_schema_violation_creates_nothing(populated, capsys):
 
 # --------------------------------------------------------------- passwd
 
-@pytest.mark.parametrize("scheme", ["SSHA", "SMD5", "SHA", "MD5", "CRYPT", "CLEARTEXT", "exop"])
+@pytest.mark.parametrize("scheme", [
+    "SSHA", "SMD5", "SHA", "MD5",
+    # the client hashes CRYPT itself: macOS has no libcrypt, so run this one
+    # on Linux (make test-integration-in-container)
+    pytest.param("CRYPT", marks=pytest.mark.skipif(not passwords.crypt_available(),
+                                                   reason="no libcrypt on this platform")),
+    "CLEARTEXT", "exop"])
 def test_passwd_hashes_verify_with_real_bind(populated, tmp_path, monkeypatch, capsys,
                                              as_root, answers, scheme):
     write_config(tmp_path, monkeypatch, hash_encrypt=scheme)
