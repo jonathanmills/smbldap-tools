@@ -38,6 +38,16 @@ PASSWORD = os.environ.get("TEST_LDAP_PASSWORD", "secret")
 CAFILE = os.environ.get("TEST_LDAP_CAFILE", "")
 GROUP_SCHEMA = os.environ.get("TEST_LDAP_GROUP_SCHEMA", "rfc2307")
 BIS = GROUP_SCHEMA == "rfc2307bis"
+AD = GROUP_SCHEMA == "ad"
+
+# Active Directory (tests/integration/ad: realm EXAMPLE.COM): the tests work
+# in their own OU, which wipe() empties; the uid/gid counters are on the NIS
+# domain object that `samba-tool domain provision --use-rfc2307` creates.
+AD_OU = "OU=smbldap-test,DC=example,DC=com"
+AD_POOL = "CN=example,CN=ypservers,CN=ypServ30,CN=RpcServices,CN=System,DC=example,DC=com"
+AD_COUNTERS = ("msSFU30MaxUidNumber", "msSFU30MaxGidNumber")
+if AD:
+    ADMIN_DN = "Administrator@example.com"
 
 
 def config_lines(uri=None, **extra):
@@ -53,6 +63,13 @@ def config_lines(uri=None, **extra):
         "userHomeDrive": "H:", "mailDomain": "example.com", "nscd": "", "sss_cache": "",
         "defaultMaxPasswordAge": "", "ldapSchema": GROUP_SCHEMA,
     }
+    if AD:
+        values.update({
+            "suffix": "DC=example,DC=com", "SID": "", "sambaDomain": "",
+            "usersdn": AD_OU, "groupsdn": AD_OU, "computersdn": AD_OU, "idmapdn": "",
+            "sambaUnixIdPooldn": AD_POOL, "userSmbHome": "", "userHomeDrive": "",
+            "verify": "none", "defaultUserGid": "10000",
+        })
     values.update(extra)
     return [f'{k}="{v}"' for k, v in values.items()]
 
@@ -101,8 +118,24 @@ def can_bind(dn: str, password: str) -> bool:
 
 
 def wipe():
+    if AD:
+        return _wipe_ad()
     with admin_session() as s:
         entries = s.search(SUFFIX, "(objectClass=*)", scope="sub", attrs=["1.1"],
                            missing_ok=True)
         for e in sorted(entries, key=lambda e: e.dn.count(","), reverse=True):
             s.delete(e.dn)
+
+
+def _wipe_ad():
+    """AD: empty the test OU (recreate it) and remove the uid/gid counters."""
+    with admin_session() as s:
+        entries = s.search(AD_OU, "(objectClass=*)", scope="sub", attrs=["1.1"],
+                           missing_ok=True)
+        for e in sorted(entries, key=lambda e: e.dn.count(","), reverse=True):
+            s.delete(e.dn)
+        s.add(AD_OU, {"objectClass": ["top", "organizationalUnit"], "ou": "smbldap-test"})
+        pool = s.search(AD_POOL, "(objectClass=*)", scope="base", attrs=list(AD_COUNTERS))
+        present = [a for a in AD_COUNTERS if pool and pool[0].get(a) is not None]
+        if present:
+            s.modify(AD_POOL, [("delete", a, []) for a in present])

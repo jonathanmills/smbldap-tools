@@ -24,6 +24,8 @@ FIELDS = ("name", "office", "wphone", "hphone", "other")
 LABELS = {"shell": "User Shell", "name": "Full Name", "office": "Room Number",
           "wphone": "Work Phone", "hphone": "Home Phone", "other": "Other"}
 ATTR_BY_FIELD = {"office": "roomNumber", "wphone": "telephoneNumber", "hphone": "homePhone"}
+#: Active Directory: the "Office" field of a user is physicalDeliveryOfficeName
+AD_ATTR_BY_FIELD = {**ATTR_BY_FIELD, "office": "physicalDeliveryOfficeName"}
 
 
 def split_gecos(gecos: str | None) -> dict[str, str]:
@@ -73,9 +75,10 @@ def check_shell(shell: str, as_admin: bool, shells: list[str] | None) -> None:
         raise ValueError(f"{shell} is not listed in /etc/shells")
 
 
-def plan_update(entry: Entry, user: str, new: dict[str, str]) -> InfoUpdate:
+def plan_update(entry: Entry, user: str, new: dict[str, str], ad: bool = False) -> InfoUpdate:
     """Changes for the new field values (fields missing from `new` keep
-    their current value; "" clears a field)."""
+    their current value; "" clears a field). ad: an Active Directory user
+    (the full name goes to displayName, cn being the RDN)."""
     old = current_values(entry)
     values = {k: new.get(k, old[k]) for k in ("shell",) + FIELDS}
     for field, value in values.items():
@@ -96,16 +99,17 @@ def plan_update(entry: Entry, user: str, new: dict[str, str]) -> InfoUpdate:
     if gecos != (entry.get("gecos") or ""):
         changes.append(("replace", "gecos", [gecos]))
     setter("loginShell", values["shell"])
+    person = ad or entry.has_object_class("inetOrgPerson")
     if values["name"] != old["name"]:
-        changes.append(("replace", "cn", [values["name"]]))
-        if entry.has_object_class("inetOrgPerson"):
+        changes.append(("replace", "displayName" if ad else "cn", [values["name"]]))
+        if person:
             words = values["name"].split()
             setter("sn", words[-1] if words else user)
             setter("givenName", " ".join(words[:-1]))
-    if entry.has_object_class("inetOrgPerson"):
+    if person:
         # given fields are applied even if gecos already had that value,
         # since the attribute may differ (setter skips equal values)
-        for field, attr in ATTR_BY_FIELD.items():
+        for field, attr in (AD_ATTR_BY_FIELD if ad else ATTR_BY_FIELD).items():
             if field in new or values[field] != old[field]:
                 setter(attr, values[field])
     return InfoUpdate(changes, gecos, values)

@@ -20,6 +20,7 @@ import grp
 import logging
 import pwd
 import re
+from dataclasses import dataclass
 
 from . import samba
 from .config.schema import SmbldapConfig
@@ -47,8 +48,59 @@ GROUP_TYPE_IDS = {name: num for num, name in GROUP_TYPES.items()}
 #: How many allocation attempts before giving up (conflicts + used numbers).
 MAX_ALLOCATION_TRIES = 1000
 
-#: result codes of a membership modify that raced with the server (refint)
-RETRY_RESULTS = (RC_NO_SUCH_ATTRIBUTE, RC_ATTRIBUTE_OR_VALUE_EXISTS)
+#: result codes of a membership modify that raced with the server (refint;
+#: Active Directory reports an existing member as entryAlreadyExists, 68)
+RETRY_RESULTS = (RC_NO_SUCH_ATTRIBUTE, RC_ATTRIBUTE_OR_VALUE_EXISTS, 68)
+
+
+@dataclass(frozen=True)
+class Profile:
+    """How a directory schema mode (ldapSchema) stores accounts and groups."""
+    login_attr: str            # the login name
+    rdn_attr: str              # RDN attribute of new user entries
+    home_attr: str             # the Unix home directory
+    user_filter: str           # any account (people and computers)
+    person_filter: str         # people only
+    machine_filter: str        # computers only
+    listed: str                # extra filter for listings (POSIX accounts/groups only)
+    group_filter: str
+    group_name_attr: str
+    group_classes: tuple[str, ...]
+    pool_class: str            # the uid/gid counter entry (sambaUnixIdPooldn)
+    pool_attrs: dict           # uidNumber/gidNumber -> counter attribute
+    member_dns: bool           # members are DNs (member), not only names
+    groups_need_members: bool  # groupOfNames: a group cannot be empty
+
+
+_POSIX = dict(login_attr="uid", rdn_attr="uid", home_attr="homeDirectory",
+              user_filter="(objectClass=posixAccount)",
+              person_filter="(objectClass=posixAccount)",
+              machine_filter="(objectClass=posixAccount)", listed="",
+              group_filter="(objectClass=posixGroup)", group_name_attr="cn",
+              pool_class="sambaUnixIdPool",
+              pool_attrs={"uidNumber": "uidNumber", "gidNumber": "gidNumber"})
+
+PROFILES = {
+    "rfc2307": Profile(**_POSIX, group_classes=("top", "posixGroup"),
+                       member_dns=False, groups_need_members=False),
+    "rfc2307bis": Profile(**_POSIX, group_classes=("top", "groupOfNames", "posixGroup"),
+                          member_dns=True, groups_need_members=True),
+    # Active Directory, as SSSD's ldap_schema = ad: user/group objects, the
+    # login is sAMAccountName, the Unix home unixHomeDirectory; uid/gid
+    # counters are the IDMU ones on the NIS domain object.
+    "ad": Profile(login_attr="sAMAccountName", rdn_attr="CN", home_attr="unixHomeDirectory",
+                  user_filter="(objectClass=user)",
+                  person_filter="(&(objectClass=user)(!(objectClass=computer)))",
+                  machine_filter="(objectClass=computer)", listed="(uidNumber=*)",
+                  group_filter="(objectClass=group)", group_name_attr="sAMAccountName",
+                  group_classes=("top", "group"), pool_class="msSFU30DomainInfo",
+                  pool_attrs={"uidNumber": "msSFU30MaxUidNumber",
+                              "gidNumber": "msSFU30MaxGidNumber"},
+                  member_dns=True, groups_need_members=False),
+}
+
+#: AD groupType of a new group: global security group
+AD_GLOBAL_SECURITY_GROUP = "-2147483646"
 
 
 def _dn_key(dn: str) -> str:
@@ -70,6 +122,11 @@ def _find_dn(values, dn: str) -> str | None:
 class ModelError(Exception):
     """Directory content does not allow the operation (missing pool entry,
     ambiguous name, ...). An operational error: CLI exit code 1."""
+
+
+class UnsupportedError(ModelError):
+    """An option or command that the directory's schema mode does not
+    support (e.g. Samba options with ldapSchema="ad"): CLI exit code 2."""
 
 
 def escape_filter(value: str, wildcards: bool = False) -> str:
@@ -152,12 +209,41 @@ def group_type_name(value: str | None) -> str | None:
         return None
 
 
+def ad_domain(cfg) -> str:
+    """DNS name of an AD domain, from the suffix (DC=corp,DC=example)."""
+    return ".".join(v for a, v in split_dn(cfg.suffix) if a.lower() == "dc")
+
+
 class Directory:
     """Read and allocation operations on one bound Session."""
 
     def __init__(self, session: Session, config: SmbldapConfig):
         self.session = session
         self.cfg = config
+        self.schema = getattr(config, "ldapSchema", "rfc2307")
+        self.profile = PROFILES[self.schema]
+
+    @property
+    def ad(self) -> bool:
+        return self.schema == "ad"
+
+    def not_in_ad(self, what: str) -> None:
+        """Refuse an option or command that has no meaning in Active Directory."""
+        if self.ad:
+            raise UnsupportedError(f"{what} is not supported with ldapSchema=\"ad\"")
+
+    def login_name(self, entry: Entry) -> str:
+        return entry.get(self.profile.login_attr) or entry.get("uid") or ""
+
+    def group_name(self, entry: Entry) -> str:
+        return entry.get(self.profile.group_name_attr) or entry.get("cn") or ""
+
+    def user_rdn(self, name: str) -> str:
+        return f"{self.profile.rdn_attr}={escape_rdn_value(name)}"
+
+    @property
+    def ad_domain(self) -> str:
+        return ad_domain(self.cfg)
 
     # ------------------------------------------------------------ helpers
 
@@ -177,9 +263,10 @@ class Directory:
     # ------------------------------------------------------------- users
 
     def find_users(self, name: str) -> list[Entry]:
-        """All posixAccount entries with this exact uid (normally 0 or 1)."""
+        """All accounts with this exact login name (normally 0 or 1)."""
+        p = self.profile
         return self.session.search(
-            self.cfg.suffix, f"(&(objectClass=posixAccount)(uid={escape_filter(name)}))")
+            self.cfg.suffix, f"(&{p.user_filter}({p.login_attr}={escape_filter(name)}))")
 
     def user(self, name: str) -> Entry | None:
         return self._one(self.find_users(name), f"uid={name}")
@@ -191,14 +278,16 @@ class Directory:
         base = {"all": self.cfg.suffix,
                 "users": self.cfg.usersdn or self._require("usersdn"),
                 "machines": self.cfg.computersdn or self._require("computersdn")}[kind]
-        filt = "(objectClass=posixAccount)"
+        p = self.profile
+        filt = {"all": p.user_filter, "users": p.person_filter,
+                "machines": p.machine_filter}[kind] + p.listed
         if template:
-            filt = f"(&{filt}(uid={escape_filter(template, wildcards=True)}))"
-        return self.session.search(base, filt, attrs=attrs)
+            filt += f"({p.login_attr}={escape_filter(template, wildcards=True)})"
+        return self.session.search(base, f"(&{filt})", attrs=attrs)
 
     def user_by_uid(self, uid: int) -> Entry | None:
         entries = self.session.search(
-            self.cfg.suffix, f"(&(objectClass=posixAccount)(uidNumber={int(uid)}))", scope="sub")
+            self.cfg.suffix, f"(&{self.profile.user_filter}(uidNumber={int(uid)}))", scope="sub")
         return entries[0] if entries else None
 
     # ------------------------------------------------------------ groups
@@ -207,11 +296,12 @@ class Directory:
         """posixGroup entries named `name`; with or_gid, a numeric name also
         matches gidNumber (legacy get_group_dn behaviour)."""
         esc = escape_filter(name)
-        match = f"(cn={esc})"
+        attr = self.profile.group_name_attr
+        match = f"({attr}={esc})"
         if or_gid and name.isdigit():
-            match = f"(|(cn={esc})(gidNumber={name}))"
+            match = f"(|({attr}={esc})(gidNumber={name}))"
         return self.session.search(self._require("groupsdn"),
-                                   f"(&(objectClass=posixGroup){match})")
+                                   f"(&{self.profile.group_filter}{match})")
 
     def group(self, name: str, or_gid: bool = False) -> Entry | None:
         return self._one(self.find_groups(name, or_gid), f"group {name}")
@@ -219,21 +309,25 @@ class Directory:
     def groups(self, template: str | None = None,
                attrs: list[str] | None = None) -> list[Entry]:
         """List groups; template (with "*" wildcards) matches cn or displayName."""
-        filt = "(objectClass=posixGroup)"
+        p = self.profile
+        filt = p.group_filter + p.listed.replace("uidNumber", "gidNumber")
         if template:
             t = escape_filter(template, wildcards=True)
-            filt = f"(&{filt}(|(cn={t})(displayName={t})))"
-        return self.session.search(self._require("groupsdn"), filt, attrs=attrs)
+            names = "".join(f"({a}={t})" for a in dict.fromkeys(
+                (p.group_name_attr, "cn", "displayName")))
+            filt += f"(|{names})"
+        return self.session.search(self._require("groupsdn"), f"(&{filt})", attrs=attrs)
 
     def groups_of(self, user: str) -> list[str]:
         """Names of the groups that list `user` (memberUid, or in 2307bis its DN)."""
-        entry = self.user(user) if self.rfc2307bis else None
+        entry = self.user(user) if self.member_dns else None
         entries = self.groups_with_member(user, entry.dn if entry is not None else None)
-        return [e.get("cn") or "" for e in entries]
+        return [self.group_name(e) for e in entries]
 
     def group_by_gid(self, gid: int) -> Entry | None:
         entries = self.session.search(
-            self.cfg.suffix, f"(&(objectClass=posixGroup)(gidNumber={int(gid)}))", scope="sub")
+            self.cfg.suffix, f"(&{self.profile.group_filter}(gidNumber={int(gid)}))",
+            scope="sub")
         return entries[0] if entries else None
 
     # ------------------------------------------------------- SIDs / RIDs
@@ -308,17 +402,20 @@ class Directory:
 
     def _id_pool(self, attr: str) -> Entry:
         base = self._require("sambaUnixIdPooldn")
-        entries = self.session.search(base, "(objectClass=sambaUnixIdPool)", scope="base",
+        cls = self.profile.pool_class
+        entries = self.session.search(base, f"(objectClass={cls})", scope="base",
                                       attrs=[attr], missing_ok=True)
         if len(entries) != 1:
-            raise ModelError(f"sambaUnixIdPool entry {base} not found")
+            raise ModelError(f"{cls} entry {base} not found (sambaUnixIdPooldn)")
         return entries[0]
 
     def next_uid(self) -> int:
-        return self._next_id("uidNumber", lambda: self._id_pool("uidNumber"), self.uid_is_free)
+        attr = self.profile.pool_attrs["uidNumber"]
+        return self._next_id(attr, lambda: self._id_pool(attr), self.uid_is_free)
 
     def next_gid(self) -> int:
-        return self._next_id("gidNumber", lambda: self._id_pool("gidNumber"), self.gid_is_free)
+        attr = self.profile.pool_attrs["gidNumber"]
+        return self._next_id(attr, lambda: self._id_pool(attr), self.gid_is_free)
 
     def next_rid(self) -> int:
         # sambaNextRid holds the latest RID handed out, not the next one.
@@ -335,45 +432,69 @@ class Directory:
 
     @property
     def rfc2307bis(self) -> bool:
-        return self.cfg.ldapSchema == "rfc2307bis"
+        return self.schema == "rfc2307bis"
+
+    @property
+    def member_dns(self) -> bool:
+        """Members are DNs in `member` (RFC 2307bis, Active Directory)."""
+        return self.profile.member_dns
 
     @property
     def writes_member_uid(self) -> bool:
-        return not self.rfc2307bis or self.cfg.groupMemberUid == "1"
+        return not self.member_dns or self.cfg.groupMemberUid == "1"
 
     def group_object_classes(self) -> list[str]:
-        if self.rfc2307bis:
-            return ["top", "groupOfNames", "posixGroup"]
-        return ["top", "posixGroup"]
+        return list(self.profile.group_classes)
 
     def member_filter(self, uid: str, dn: str | None = None) -> str:
         """Filter for the groups listing a user (by name and, in 2307bis, DN)."""
         by_uid = f"(memberUid={escape_filter(uid)})"
-        if self.rfc2307bis and dn:
+        if self.member_dns and dn:
             return f"(|(member={escape_filter(dn)}){by_uid})"
         return by_uid
 
     def groups_with_member(self, uid: str, dn: str | None = None) -> list[Entry]:
         return self.session.search(
             self._require("groupsdn"),
-            f"(&(objectClass=posixGroup){self.member_filter(uid, dn)})",
-            attrs=["objectClass", "cn", "gidNumber", "member", "memberUid"])
+            f"(&{self.profile.group_filter}{self.member_filter(uid, dn)})",
+            attrs=self._group_attrs("gidNumber"))
 
-    @staticmethod
-    def member_names(group: Entry) -> list[str]:
-        """Member names of a group: memberUid values, then the uid of every
-        member DN whose first RDN is uid= (other DNs, e.g. nested groups,
-        are given as DNs)."""
+    def _group_attrs(self, *extra: str) -> list[str]:
+        """Attributes to read for membership work. Only names the server's
+        schema has: ldap3 rejects unknown ones before sending the request."""
+        return list(dict.fromkeys(["objectClass", "cn", self.profile.group_name_attr,
+                                   *extra, "member", "memberUid"]))
+
+    def member_names(self, group: Entry) -> list[str]:
+        """Member names of a group: memberUid values, then the login name of
+        every member DN (from a uid= RDN; in AD looked up, as the RDN is the
+        CN). DNs that are not accounts (e.g. nested groups) are given as DNs."""
         names = list(group.values("memberUid"))
-        for dn in group.values("member"):
+        dns = list(group.values("member"))
+        logins = self._logins_of(dns) if self.ad else {}
+        for dn in dns:
             rdn = split_dn(dn)[0] if dn else ("", "")
-            name = unescape_rdn_value(rdn[1]) if rdn[0].lower() == "uid" else dn
+            if self.ad:
+                name = logins.get(_dn_key(dn), dn)
+            else:
+                name = unescape_rdn_value(rdn[1]) if rdn[0].lower() == "uid" else dn
             if name not in names:
                 names.append(name)
         return names
 
+    def _logins_of(self, dns: list[str]) -> dict[str, str]:
+        """AD: DN key -> sAMAccountName of the user objects among `dns`."""
+        out: dict[str, str] = {}
+        for i in range(0, len(dns), 50):
+            chunk = "".join(f"(distinguishedName={escape_filter(dn)})" for dn in dns[i:i + 50])
+            for e in self.session.search(self.cfg.suffix,
+                                         f"(&{self.profile.user_filter}(|{chunk}))",
+                                         attrs=[self.profile.login_attr]):
+                out[_dn_key(e.dn)] = self.login_name(e)
+        return out
+
     def is_member(self, group: Entry, uid: str, dn: str | None = None) -> bool:
-        if self.rfc2307bis and dn and _find_dn(group.values("member"), dn) is not None:
+        if self.member_dns and dn and _find_dn(group.values("member"), dn) is not None:
             return True
         return uid in group.values("memberUid")
 
@@ -388,11 +509,12 @@ class Directory:
                        if not any(dn and _same_dn(m, dn) for _, dn in remove)]
         new_uids = [u for u in uids if u not in {uid for uid, _ in remove}]
         for uid, dn in add:
-            if self.rfc2307bis and dn and _find_dn(new_members, dn) is None:
+            if self.member_dns and dn and _find_dn(new_members, dn) is None:
                 new_members.append(dn)
             if self.writes_member_uid and uid not in new_uids:
                 new_uids.append(uid)
-        if self.rfc2307bis and group.has_object_class("groupOfNames") and not new_members:
+        if (self.profile.groups_need_members and group.has_object_class("groupOfNames")
+                and not new_members):
             name = group.get("cn") or group.dn
             raise ModelError(f"group {name} would have no members left; RFC 2307bis groups "
                              "cannot be empty (add another member first, or delete the group)")
@@ -414,7 +536,7 @@ class Directory:
         False if nothing had to change."""
         for attempt in range(3):
             found = self.session.search(group_dn, "(objectClass=*)", scope="base",
-                                        attrs=["objectClass", "cn", "member", "memberUid"])
+                                        attrs=self._group_attrs())
             if not found:
                 raise ModelError(f"group {group_dn} disappeared")
             changes = self.member_changes(found[0], add, remove)
@@ -436,9 +558,9 @@ class Directory:
             uid, user = self._resolve_member(member)
             if uid is None:
                 log.warning("user does not exist: %s", member)
-            elif self.rfc2307bis and user is None:
-                log.warning("%s is not an LDAP account; RFC 2307bis groups list member "
-                            "DNs, so it is not added", member)
+            elif self.member_dns and user is None:
+                log.warning("%s is not an LDAP account; groups list member DNs "
+                            "(ldapSchema=%s), so it is not added", member, self.schema)
             else:
                 out.append((uid, user.dn if user is not None else None))
         return out
@@ -446,7 +568,8 @@ class Directory:
     # --------------------------------------------------- group mutations
 
     def group_dn(self, name: str) -> str:
-        return f"cn={escape_rdn_value(name)},{self._require('groupsdn')}"
+        cn = "CN" if self.ad else "cn"
+        return f"{cn}={escape_rdn_value(name)},{self._require('groupsdn')}"
 
     def _check_gid_available(self, gid: int, own_dn: str | None = None) -> None:
         owner = self.group_by_gid(gid)
@@ -483,8 +606,12 @@ class Directory:
         In RFC 2307bis mode the group needs at least one (LDAP) member."""
         if self.find_groups(name):
             raise ModelError(f"group {name} already exists")
+        if sid or rid is not None or auto_map or group_type:
+            self.not_in_ad("Samba group mapping (-a, -r, -s, -t)")
+        if aix:
+            self.not_in_ad("an AIX group (-b)")
         resolved = list(dict(self.resolve_members(list(members))).items())
-        if self.rfc2307bis and not any(dn for _, dn in resolved):
+        if self.profile.groups_need_members and not any(dn for _, dn in resolved):
             raise ModelError(f"group {name} needs at least one member: RFC 2307bis groups "
                              "cannot be empty (give members with -m)")
         if gid is None:
@@ -495,7 +622,10 @@ class Directory:
         dn = self.group_dn(name)
         object_classes = self.group_object_classes()
         attrs: dict[str, list[str] | str] = {"cn": name, "gidNumber": str(gid)}
-        if self.rfc2307bis:
+        if self.ad:
+            attrs["sAMAccountName"] = name
+            attrs["groupType"] = AD_GLOBAL_SECURITY_GROUP
+        if self.member_dns and any(dn for _, dn in resolved):
             attrs["member"] = [dn for _, dn in resolved if dn]
         if self.writes_member_uid and resolved:
             attrs["memberUid"] = [uid for uid, _ in resolved]
@@ -527,9 +657,9 @@ class Directory:
         primary: list[str] = []
         if gid and gid.isdigit():
             users = self.session.search(
-                self.cfg.suffix, f"(&(objectClass=posixAccount)(gidNumber={gid}))",
-                attrs=["uid"])
-            primary = sorted(u.get("uid") or u.dn for u in users)
+                self.cfg.suffix, f"(&{self.profile.user_filter}(gidNumber={gid}))",
+                attrs=[self.profile.login_attr])
+            primary = sorted(self.login_name(u) or u.dn for u in users)
             if primary:
                 log.warning("group %s is the primary group of: %s", name, ", ".join(primary))
         self.session.delete(entry.dn)
@@ -539,7 +669,7 @@ class Directory:
         """LDAP user (canonical uid) or local system user; (None, None) if unknown."""
         user = self.user(member)
         if user is not None:
-            return user.get("uid") or member, user
+            return self.login_name(user) or member, user
         if local_user_exists(member):
             return member, None
         return None, None
@@ -558,6 +688,8 @@ class Directory:
             raise ModelError(f"group {name} doesn't exist")
         if new_name is not None and new_name != name and self.find_groups(new_name):
             raise ModelError(f"group {new_name} already exists")
+        if sid or rid is not None or auto_map or group_type:
+            self.not_in_ad("Samba group mapping (-a, -r, -s, -t)")
 
         changes: list[Change] = []
         current_gid = int(entry.get("gidNumber") or -1)
@@ -614,25 +746,28 @@ class Directory:
 
         dn = entry.dn
         if new_name is not None and new_name != name:
-            dn = self.session.rename(dn, f"cn={escape_rdn_value(new_name)}")
-            if entry.get("displayName") == name:
-                self.session.modify(dn, [("replace", "displayName", [new_name])])
+            dn = self.session.rename(dn, f"{'CN' if self.ad else 'cn'}={escape_rdn_value(new_name)}")
+            follow = [("replace", "displayName", [new_name])] \
+                if entry.get("displayName") == name else []
+            if self.ad:
+                follow.append(("replace", "sAMAccountName", [new_name]))
+            self.session.modify(dn, follow)
         return dn
 
     # ---------------------------------------------------- user mutations
 
     def users_with_home(self, home: str) -> list[Entry]:
+        p = self.profile
         return self.session.search(
-            self.cfg.suffix,
-            f"(&(objectClass=posixAccount)(homeDirectory={escape_filter(home)}))",
-            attrs=["uid"])
+            self.cfg.suffix, f"(&{p.user_filter}({p.home_attr}={escape_filter(home)}))",
+            attrs=[p.login_attr])
 
     def delete_user(self, entry: Entry) -> list[str]:
         """Remove the user from every group (memberUid, and member DN in
         2307bis), then delete the entry (smbldap-userdel order). In 2307bis
         nothing is changed if the user is the last member of a group.
         Returns the groups it was removed from."""
-        uid = entry.get("uid") or ""
+        uid = self.login_name(entry)
         me = [(uid, entry.dn)]
         groups = self.groups_with_member(uid, entry.dn)
         for group in groups:

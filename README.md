@@ -31,6 +31,7 @@ tool that writes to your directory, try it on a test directory first.**
 | Settings from `smb.conf` / `net getlocalsid` when `smbldap.conf` leaves them empty | done |
 | Man pages, bash completion | done |
 | RFC 2307bis groups (`groupOfNames` + member DNs; memberOf/refint overlays) | done (`ldapSchema="rfc2307bis"`) |
+| Active Directory (Unix attributes for SSSD with `ldap_schema = ad`) | done (`ldapSchema="ad"`), tested against a Samba AD DC |
 
 ## Installation
 
@@ -342,10 +343,48 @@ each mode (installed under `/usr/share/doc/smbldap-tools/`):
 |---|---|---|
 | `rfc2307` (default) | `posixGroup`, members in `memberUid` | [`examples/smbldap-rfc2307.conf.example`](examples/smbldap-rfc2307.conf.example) |
 | `rfc2307bis` | `groupOfNames` + `posixGroup` (auxiliary), `member` DNs | [`examples/smbldap-rfc2307bis.conf.example`](examples/smbldap-rfc2307bis.conf.example) |
-| `ad` | Active Directory | not implemented yet |
+| `ad` | Active Directory `group` objects, `member` DNs | [`examples/smbldap-ad.conf.example`](examples/smbldap-ad.conf.example) |
 
 2.1.0 called this key `groupSchema`; that name is still accepted, with a
 warning.
+
+### Active Directory (`ldapSchema="ad"`)
+
+For Linux hosts whose SSSD reads Unix accounts from AD over plain LDAP
+(`id_provider = ldap`, `ldap_schema = ad`, `ldap_id_mapping = False`).
+smbldap-tools then manages AD users and groups and their RFC 2307
+attributes:
+
+- Users are AD `user` objects: login `sAMAccountName` (plus
+  `userPrincipalName` `<login>@<domain>` and `uid`), `uidNumber`,
+  `gidNumber`, `loginShell`, `gecos`, and the Unix home in
+  `unixHomeDirectory` (`homeDirectory` is the Windows home). Groups are
+  global security `group` objects with `gidNumber` and `member` DNs; AD
+  maintains `memberOf` and the links on renames and deletes, and groups may
+  be empty.
+- Passwords are set with `unicodePwd`, which AD only accepts over LDAPS or
+  STARTTLS; `passwd` refuses an unencrypted connection. New users are
+  created disabled, since AD needs a password first: `user add -P`
+  asks for it and enables the account, otherwise `passwd` and then
+  `user mod -J`.
+- `user mod -I/-J` disable/enable the account (`userAccountControl`), `-e`
+  sets `accountExpires`, `-B` forces a password change (`pwdLastSet`). `-r`
+  changes the login; the entry's CN only follows if it was the login, so a
+  full-name CN is kept.
+- uid/gid numbers come from the IDMU counters (`msSFU30MaxUidNumber` /
+  `msSFU30MaxGidNumber`) on the NIS domain object given as
+  `sambaUnixIdPooldn`; `smbldap populate` creates them once if missing
+  (above the highest number in use) and does nothing else in AD.
+- A normal user (`passwd`, `user info`) binds as `<login>@<domain>`; AD's
+  default permissions may not let users change their own Unix attributes.
+- Not available, refused with exit code 2: the Samba options (`-a`,
+  `-A`..`-H`, group mapping), shadow and lock options, computer accounts
+  (computers join the domain themselves), and `smbldap migrate`.
+
+The integration tests run against a Samba AD DC standing in for Windows.
+[`tools/ad_probe.py`](tools/ad_probe.py) collects what matters about a real
+AD (schema, IDMU counters, how POSIX data is stored; optional write tests in
+a test OU) into a redacted report.
 
 `smbldap.conf` is looked up in this order:
 

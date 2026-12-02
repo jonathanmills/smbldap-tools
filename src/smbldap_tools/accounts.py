@@ -294,6 +294,58 @@ def build_machine_attrs(cfg, o: UserAddOptions, name: str, uid: int, gid: int,
     return attrs
 
 
+#: AD userAccountControl of a new account: NORMAL_ACCOUNT | ACCOUNTDISABLE
+#: (AD accepts no enabled account without a password)
+AD_NEW_ACCOUNT_CONTROL = "514"
+AD_MAX_LOGIN_LENGTH = 20   # sAMAccountName
+
+
+def build_ad_user_attrs(cfg, o: UserAddOptions, name: str, uid: int, gid: int,
+                        domain: str) -> dict[str, list[str]]:
+    """An Active Directory user with the RFC 2307 attributes SSSD reads
+    (ldap_schema = ad). The POSIX classes are not added: AD has the
+    attributes on user objects already. Created disabled (514)."""
+    gecos = o.gecos if o.gecos is not None else cfg.userGecos
+    full, sn, given = user_names(o, name, gecos)
+    attrs: dict[str, list[str]] = {
+        "objectClass": ["top", "person", "organizationalPerson", "user"],
+        "cn": [name], "sAMAccountName": [name], "userPrincipalName": [f"{name}@{domain}"],
+        "uid": [name], "displayName": [full],
+        "uidNumber": [str(uid)], "gidNumber": [str(gid)],
+        "unixHomeDirectory": [home_directory(cfg, o, name)],
+        "loginShell": [o.shell if o.shell is not None else cfg.userLoginShell],
+        "gecos": [gecos], "userAccountControl": [AD_NEW_ACCOUNT_CONTROL],
+    }
+    if o.given_name:
+        attrs["givenName"] = [given]
+    if o.surname:
+        attrs["sn"] = [sn]
+    if o.must_change:
+        attrs["pwdLastSet"] = ["0"]
+    if o.mail:
+        domain_part = cfg.mailDomain
+        attrs["mail"] = [m if "@" in m[1:] or not domain_part else f"{m}@{domain_part}"
+                         for m in o.mail]
+    for key, value in o.attrs:
+        _merge(attrs, key, [value])
+    return attrs
+
+
+def _ad_checks(d: Directory, o: UserAddOptions) -> None:
+    """Options that have no meaning for an Active Directory account."""
+    if o.machine:
+        d.not_in_ad("creating computer accounts (-w, -W, -i; AD computers join the domain)")
+    for flag, opt in ((o.samba, "-a"), (o.aix, "-b"), (o.mail_local, "-O"),
+                      (o.mail_to, "-T"), (o.can_change is not None, "-A"),
+                      (o.acct_flags, "-H"), (o.home_drive, "-D"), (o.home_path, "-C"),
+                      (o.profile_path, "-F"), (o.logon_script, "-E")):
+        if flag:
+            d.not_in_ad(f"{opt} (a Samba or LDAP-only attribute)")
+    if len(o.name) > AD_MAX_LOGIN_LENGTH:
+        raise ModelError(f"login name {o.name!r} is longer than {AD_MAX_LOGIN_LENGTH} "
+                         "characters (sAMAccountName)")
+
+
 def _resolve_primary_group(d: Directory, o: UserAddOptions):
     """(gid, group entry or None). -g accepts a name or a number; without
     -g the configured default (defaultUserGid / defaultComputerGid) is used."""
@@ -321,6 +373,8 @@ def add_user(d: Directory, o: UserAddOptions,
     use_smbpasswd = o.kind == "user" and o.samba and cfg_flag(cfg.with_smbpasswd)
 
     # ------------------------------------------------ checks (no writes)
+    if d.ad:
+        _ad_checks(d, o)
     if d.find_users(name):
         raise ModelError(f"user {name} already exists")
     gid, group_entry = _resolve_primary_group(d, o)
@@ -380,8 +434,10 @@ def add_user(d: Directory, o: UserAddOptions,
         sid = samba.make_sid(d._require("SID"), d.user_rid(uid))
         d._check_sid_available(sid)
 
-    dn = f"uid={escape_rdn_value(name)},{base}"
-    if o.machine:
+    dn = f"{d.user_rdn(name)},{base}"
+    if d.ad:
+        attrs = build_ad_user_attrs(cfg, o, name, uid, gid, d.ad_domain)
+    elif o.machine:
         attrs = build_machine_attrs(cfg, o, name, uid, gid, sid, group_sid, int(now()))
     else:
         single = d.session.is_single_valued("mailRoutingAddress")
@@ -389,8 +445,8 @@ def add_user(d: Directory, o: UserAddOptions,
                                  mail_routing_single=single is not False)
     d.session.add(dn, attrs)
 
-    result = UserAddResult(dn, uid, gid, None if o.machine else attrs["homeDirectory"][0],
-                           [m for m, _ in missing_ous])
+    home = None if o.machine else attrs[d.profile.home_attr][0]
+    result = UserAddResult(dn, uid, gid, home, [m for m, _ in missing_ous])
     if o.machine:
         return result
 

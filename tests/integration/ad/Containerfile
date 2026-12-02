@@ -1,0 +1,23 @@
+# smbldap-tools — Python port of the IDEALX smbldap-tools.
+# Copyright (C) 2001-2002 IDEALX and contributors.
+# Licensed under GPL-2.0-or-later; see COPYING.
+#
+# Throw-away Active Directory for the ldapSchema="ad" integration tests: a
+# Samba AD DC (Ubuntu 24.04 packages) standing in for a Windows DC. The
+# domain is provisioned when the container starts (run-addc.sh), which
+# needs `--privileged` (Samba keeps ACLs in security.* extended attributes).
+#
+# Used by tests/integration/run-tests.sh with LDAP_GROUP_SCHEMA=ad.
+
+FROM docker.io/library/ubuntu:24.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        samba samba-ad-dc samba-ad-provision winbind krb5-user python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY run-addc.sh /usr/local/bin/run-addc.sh
+
+EXPOSE 636
+CMD ["/usr/local/bin/run-addc.sh"]

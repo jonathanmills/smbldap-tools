@@ -94,8 +94,11 @@ def test_schema_mode_examples_load():
         mode = path.name[len("smbldap-"):-len(".conf.example")]
         cfg = SmbldapConfig.from_dict(parse_file(path))
         assert cfg.ldapSchema == mode, path.name
-        assert cfg.suffix == "dc=example,dc=com" and cfg.usersdn and cfg.groupsdn
+        assert cfg.suffix.lower() == "dc=example,dc=com" and cfg.usersdn and cfg.groupsdn
         found[mode] = cfg
-    assert {"rfc2307", "rfc2307bis"} <= set(found)
+    assert set(found) == {"rfc2307", "rfc2307bis", "ad"}
+    ad = found["ad"]
+    assert ad.sambaUnixIdPooldn.startswith("CN=example,CN=ypservers")
+    assert ad.masterLDAP.startswith("ldaps://")
     bind = parse_file(examples / "smbldap_bind.conf")
     assert bind["masterDN"]

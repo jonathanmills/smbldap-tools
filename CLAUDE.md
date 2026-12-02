@@ -120,8 +120,8 @@ broken files. RULES for all future code in this project:
     make test-integration     # slapd in a podman/docker container
     make test-integration-in-container   # pytest in a Linux container too (macOS)
 
-Current status: **440 unit tests passed**; integration: **27 (RFC 2307) +
-33 (RFC 2307bis) passed**
+Current status: **462 unit tests passed**; integration: **27 (RFC 2307) +
+33 (RFC 2307bis) + 5 (AD, Samba AD DC) passed**
 against OpenLDAP 2.6 (both a local slapd and the container via
 `make test-integration`, run with podman inside the cloud sandbox and on a
 Mac). macOS has no libcrypt: there the CRYPT tests skip themselves
@@ -170,7 +170,8 @@ Integration test layout (tests/integration/):
   distro suffix (e.g. ..._debian12_all.deb).
 - Released: 2.0.0rc1 (first release of the Python port, GitHub pre-release);
   2.0.0 (first final release; adds smb.conf fallback, migrate, man pages
-  and completion over rc1); 2.1.0 (RFC 2307bis groups, group add -m).
+  and completion over rc1); 2.1.0 (RFC 2307bis groups, group add -m);
+  2.2.0 (ldapSchema with Active Directory mode, per-mode example configs).
 
 ## Packaging facts (verified; keep)
 
@@ -297,12 +298,26 @@ Integration test layout (tests/integration/):
   pytest 7 (EL9/10, Debian 12, Ubuntu 24.04) runs them as nose-style hooks.
 - Legacy names live in cli.shims.LEGACY_NAMES (used by docs/completion).
 - ldapSchema = rfc2307 | rfc2307bis | ad (SSSD's ldap_schema names; was
-  groupSchema in 2.1.0, kept as a LEGACY_RENAMES alias). "ad" is accepted
-  by the parser but raises "not implemented yet" until AD mode exists.
+  groupSchema in 2.1.0, kept as a LEGACY_RENAMES alias). Each mode is a
+  models.Profile (PROFILES): login/RDN/home attributes, user/group
+  filters, group classes, ID counter class+attributes, member_dns,
+  groups_need_members. Directory.ad / not_in_ad() (raises
+  UnsupportedError -> exit 2) guard AD-only differences; read names via
+  d.login_name()/d.group_name(), never entry.get("uid"/"cn") directly.
+  Only request attributes the server's schema has (ldap3 rejects unknown
+  names client-side; the mock does not) -- see Directory._group_attrs.
+  AD specifics: unicodePwd (quoted UTF-16LE, admin replace / self
+  delete+add, needs LDAPS/STARTTLS: common.encrypted), users created
+  disabled (514), -I/-J = userAccountControl, -e = accountExpires
+  (FILETIME), -B = pwdLastSet; -r renames the DN only if CN == login
+  (plan.rename_dn); own_dn = implicit UPN; populate only sets the IDMU
+  counters. Built WITHOUT the user's ad_probe.py report (user decision):
+  Windows-only surprises become 2.2.x patches. tools/ad_probe.py collects
+  that report. Integration: tests/integration/ad = Samba AD DC
+  (--privileged, provisioned at start), LDAP_GROUP_SCHEMA=ad, tests in
+  test_ad.py; slapd_helpers.wipe() empties OU=smbldap-test in AD.
   examples/smbldap-<mode>.conf.example: one complete smbldap.conf per mode;
-  test_golden.test_schema_mode_examples_load checks each loads as its mode.
-  Plan agreed with the user: build AD mode (after their ad_probe.py report
-  from a real Windows AD), then the ad example, then release 2.2.0.
+  test_golden.test_schema_mode_examples_load checks all three load.
 - RFC 2307bis (ldapSchema="rfc2307bis", groupMemberUid="0"|"1"): ALL
   membership goes through models.Directory (member_filter,
   groups_with_member, member_names, is_member, member_changes,

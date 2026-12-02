@@ -11,6 +11,7 @@ import sys
 from .. import ldif
 from ..populate import PopulateOptions, apply_entries, build_entries, initial_members
 from ..caches import Invalidation
+from ..models import Directory
 from . import common
 
 
@@ -47,9 +48,41 @@ def add_populate_args(p: argparse.ArgumentParser) -> None:
                    help="do not ask for the administrator's password at the end")
 
 
+def _populate_ad(args: argparse.Namespace, cfg) -> int:
+    """Active Directory: the domain already exists; only the uid/gid
+    counters (msSFU30MaxUidNumber/MaxGidNumber on the NIS domain object at
+    sambaUnixIdPooldn) are set if missing: to the first free number at or
+    above -u/-g. Existing counters are left alone."""
+    if args.import_file or args.export:
+        return _usage("-i/-e (LDIF) are not supported with ldapSchema=\"ad\"")
+    with common.connect(cfg, write=True) as session:
+        d = Directory(session, cfg.values)
+        for key, first in (("uidNumber", args.first_uid), ("gidNumber", args.first_gid)):
+            attr = d.profile.pool_attrs[key]
+            pool = d._id_pool(attr)
+            current = pool.get(attr)
+            if current is not None:
+                print(f"{attr} is already set: {current}")
+                continue
+            used = [int(e.get(key)) for e in session.search(
+                cfg.values.suffix, f"({key}=*)", attrs=[key])
+                if (e.get(key) or "").isdigit()]
+            start = max([first] + [n + 1 for n in used if n >= first])
+            session.modify(pool.dn, [("add", attr, [str(start)])])
+            print(f"set {attr} = {start} on {pool.dn}")
+    return common.EXIT_OK
+
+
+def _usage(message: str) -> int:
+    print(f"{common.PROG}: {message}", file=sys.stderr)
+    return common.EXIT_CONFIG
+
+
 def cmd_populate(args: argparse.Namespace) -> int:
     cfg = common.load(args, require_bind=not args.export)
     v = cfg.values
+    if v.ldapSchema == "ad":
+        return _populate_ad(args, cfg)
     print(f"Populating LDAP directory for domain {v.sambaDomain} ({v.SID})")
     if args.import_file:
         try:

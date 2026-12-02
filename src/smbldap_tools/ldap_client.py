@@ -275,13 +275,16 @@ class LdapClient:
     def _connect(self, uri: str, dn: str, pw: SecretStr) -> Session:
         # STARTTLS must happen before the bind, or credentials go out in clear.
         starttls = self._uses_starttls(parse_uri(uri)[0])
+        # auto_referrals off: AD answers domain-wide searches with referrals to
+        # other naming contexts, which must not be followed (with our creds)
         conn = Connection(self._server(uri), user=dn, password=pw.reveal(),
-                          auto_bind=AUTO_BIND_TLS_BEFORE_BIND if starttls else AUTO_BIND_NO_TLS)
+                          auto_bind=AUTO_BIND_TLS_BEFORE_BIND if starttls else AUTO_BIND_NO_TLS,
+                          auto_referrals=False)
         return Session(conn, self._cfg.scope)
 
     def connect_anonymous(self) -> Session:
         """Anonymous bind on the slave (used to find a user's own DN)."""
-        conn = Connection(self._server(self.slave_uri), auto_bind=(
+        conn = Connection(self._server(self.slave_uri), auto_referrals=False, auto_bind=(
             AUTO_BIND_TLS_BEFORE_BIND if self._uses_starttls(parse_uri(self.slave_uri)[0])
             else AUTO_BIND_NO_TLS))
         return Session(conn, self._cfg.scope)

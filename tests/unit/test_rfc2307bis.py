@@ -77,8 +77,9 @@ def test_config_values(caplog):
     assert "deprecated config key 'groupSchema', use 'ldapSchema'" in caplog.text
     with pytest.raises(ConfigError, match="ldapSchema must be rfc2307, rfc2307bis, ad"):
         SmbldapConfig.from_dict({"suffix": SUFFIX, "ldapSchema": "ipa"})
-    with pytest.raises(ConfigError, match="not implemented yet"):
-        SmbldapConfig.from_dict({"suffix": SUFFIX, "ldapSchema": "ad"})
+    assert SmbldapConfig.from_dict({"suffix": SUFFIX, "ldapSchema": "ad"}).ldapSchema == "ad"
+    with pytest.raises(ConfigError, match="suffix must be the domain DN"):
+        SmbldapConfig.from_dict({"suffix": "o=example", "ldapSchema": "ad"})
     with pytest.raises(ConfigError, match="groupMemberUid must be"):
         SmbldapConfig.from_dict({"suffix": SUFFIX, "groupMemberUid": "yes"})
 

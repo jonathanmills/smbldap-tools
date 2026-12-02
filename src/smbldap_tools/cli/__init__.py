@@ -17,7 +17,7 @@ from dataclasses import fields
 from .. import __version__
 from ..config import ConfigError, ConfigParseError
 from ..ldap_client import LdapError
-from ..models import ModelError
+from ..models import ModelError, UnsupportedError
 from ..passwords import PasswordError
 from . import migrate, passwd, populate, read, userinfo, write
 from .common import (EXIT_CONFIG, EXIT_LDAP, EXIT_NOT_IMPLEMENTED, EXIT_OK,  # noqa: F401
@@ -220,6 +220,9 @@ def main(argv: list[str] | None = None) -> int:
     except LdapError as exc:
         print(f"{PROG}: LDAP error: {exc}", file=sys.stderr)
         return EXIT_LDAP
+    except UnsupportedError as exc:
+        print(f"{PROG}: {exc}", file=sys.stderr)
+        return EXIT_CONFIG
     except (ModelError, PasswordError) as exc:
         print(f"{PROG}: {exc}", file=sys.stderr)
         return EXIT_LDAP

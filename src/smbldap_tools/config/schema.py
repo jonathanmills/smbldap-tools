@@ -197,8 +197,10 @@ class SmbldapConfig:
         if cfg.ldapSchema not in LDAP_SCHEMAS:
             raise ConfigError(f"ldapSchema must be {', '.join(LDAP_SCHEMAS)}, "
                               f"got {cfg.ldapSchema!r}")
-        if cfg.ldapSchema == "ad":
-            raise ConfigError('ldapSchema="ad" (Active Directory) is not implemented yet')
+        if cfg.ldapSchema == "ad" and not any(
+                p.strip().lower().startswith("dc=") for p in cfg.suffix.split(",")):
+            raise ConfigError('ldapSchema="ad": suffix must be the domain DN '
+                              '(DC=corp,DC=example)')
         if cfg.groupMemberUid not in {"0", "1", ""}:
             raise ConfigError(f"groupMemberUid must be 0 or 1, got {cfg.groupMemberUid!r}")
         if cfg.scope not in {"base", "one", "sub"}:

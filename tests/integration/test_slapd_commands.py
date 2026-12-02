@@ -14,12 +14,14 @@ import threading
 
 import pytest
 
-from slapd_helpers import (CAFILE, DOMAIN_SID, SUFFIX, URI, can_bind, directory, memory_config,
+from slapd_helpers import (AD, CAFILE, DOMAIN_SID, SUFFIX, URI, can_bind, directory, memory_config,
                            write_config)
 from smbldap_tools import passwords, samba
 from smbldap_tools.cli import common, main
 from smbldap_tools.ldap_client import LdapClient, LdapError
 from smbldap_tools.models import Directory
+
+pytestmark = pytest.mark.skipif(AD, reason="slapd tests (the AD server has test_ad.py)")
 
 USERS = f"ou=Users,{SUFFIX}"
 GROUPS = f"ou=Groups,{SUFFIX}"

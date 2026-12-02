@@ -84,7 +84,7 @@ def cmd_user_info(args: argparse.Namespace) -> int:
         entry = d.user(user)
         if entry is None:
             return _fail(f"user {user} doesn't exist")
-        user = entry.get("uid") or user
+        user = d.login_name(entry) or user
         if args.list:
             print(chr(10).join(userinfo.format_info(
                 entry, lambda v: _days(v), lambda v: _local(v, True))))
@@ -99,7 +99,7 @@ def cmd_user_info(args: argparse.Namespace) -> int:
             except ValueError as exc:
                 return _fail(str(exc), common.EXIT_CONFIG)
         try:
-            update = userinfo.plan_update(entry, user, given)
+            update = userinfo.plan_update(entry, user, given, ad=d.ad)
         except ValueError as exc:
             return _fail(str(exc), common.EXIT_CONFIG)
         if args.verbose:
