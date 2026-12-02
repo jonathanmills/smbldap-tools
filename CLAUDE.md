@@ -65,6 +65,7 @@ To read the Perl reference implementation, use git history, e.g.
             parser.py       # legacy conf parser (DONE, tested)
             schema.py       # SmbldapConfig dataclass, defaults, validation, interpolate()  (DONE)
             secrets.py      # bind credentials, redaction, 0600 warning  (DONE, tested)
+            smbconf.py      # smb.conf [global] fallback + net getlocalsid  (DONE, tested)
             __init__.py     # load_config() public API  (DONE, tested)
         ldap_client.py      # ldap3 wrapper: Session (paged search, atomic swap), Entry, URI parsing,
                             #   slave->master fallback, STARTTLS/ldaps  (mock-tested, untested vs server)
@@ -78,6 +79,8 @@ To read the Perl reference implementation, use git history, e.g.
             populate.py     # populate (built-in tree, LDIF import/export)  (DONE, tested)
             userinfo.py     # user info (chfn/chsh-like, root and self-service)  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
+            migrate.py      # migrate unix-accounts|unix-groups|pwdump-accounts|pwdump-groups  (DONE, tested)
+            docs.py         # man pages + bash completion generated from the argparse tree  (DONE, tested)
         models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
         accounts.py         # user/computer creation (useradd logic), home dir creation  (DONE, tested)
         passwords.py        # userPassword hashes (libcrypt via ctypes), password-change plan  (DONE, tested)
@@ -86,6 +89,7 @@ To read the Perl reference implementation, use git history, e.g.
         ldif.py             # minimal LDIF parse/dump (add records)  (DONE, tested)
         caches.py           # SSSD (sss_cache) + nscd invalidation  (DONE, tested)
         userinfo.py         # gecos fields, update plan, -l formatting  (DONE, tested)
+        migrate.py          # Draft entries, passwd/shadow/group/pwdump/net-group parsing  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
@@ -116,7 +120,7 @@ broken files. RULES for all future code in this project:
     make test-integration     # slapd in a podman/docker container
     make test-integration-in-container   # pytest in a Linux container too (macOS)
 
-Current status: **385 unit tests passed**; **24 integration tests passed**
+Current status: **421 unit tests passed**; **27 integration tests passed**
 against OpenLDAP 2.6 (both a local slapd and the container via
 `make test-integration`, run with podman inside the cloud sandbox and on a
 Mac). macOS has no libcrypt: there the CRYPT tests skip themselves
@@ -192,6 +196,14 @@ Integration test layout (tests/integration/):
   processed backslash escapes; that broke UNC paths and was fixed.)
 - sambaDomaindn = "sambaDomainName=<sambaDomain>,<suffix>" (a property on
   SmbldapConfig); sambaUnixIdPooldn defaults to it.
+- Perl get_parameter: empty/missing sambaDomain, suffix, usersdn, groupsdn,
+  computersdn, idmapdn come from smb.conf [global] (workgroup, ldap suffix,
+  ldap user|group|machine|idmap suffix); empty SID from `net getlocalsid`
+  (Perl died if that failed; we don't). config/smbconf.fill_from_samba runs
+  in load_config BEFORE interpolation; Config.sources records origins for
+  `config show`. Samba ignores case/whitespace in names and eats the
+  indentation of continuation lines. Unit tests: conftest.no_samba (autouse)
+  disables both lookups; test_smbconf.py's `samba` fixture restores them.
 
 - RIDs (algorithmic, when the sambaDomain entry has sambaAlgorithmicRidBase,
   default 1000): user RID = 2*uid + base, group RID = 2*gid + base + 1.
@@ -265,6 +277,16 @@ Integration test layout (tests/integration/):
   cli.LIST_OPTIONS; main() glues such values to the option before parsing.
 - Warnings go through logging (stderr "smbldap: WARNING: ..."); in tests
   assert them with caplog, not capsys.
+- Options whose value may start with "-" in ONE command only (migrate
+  pwdump-accounts -A/-W "-m -x"; user add -W is a flag) go in
+  cli.COMMAND_LIST_OPTIONS, not LIST_OPTIONS.
+- migrate: per-line problems are warnings (exit 1 at the end); pwdump
+  creates accounts via main(["user", "add", ...]) and groups via
+  main(["group", "add", ...]) like Perl exec'd the scripts. -a follows the
+  domain's RID mode (populate's domain uses sambaNextRid).
+- Test helpers must not be named setup()/teardown() at module level:
+  pytest 7 (EL9/10, Debian 12, Ubuntu 24.04) runs them as nose-style hooks.
+- Legacy names live in cli.shims.LEGACY_NAMES (used by docs/completion).
 - Every subcommand accepts -?/--help; -h too unless the command uses -h
   itself (user show -h = human-readable, as in smbldap-usershow).
 - Output deviations from Perl are listed in README.md; keep that list current.
@@ -272,7 +294,7 @@ Integration test layout (tests/integration/):
 ## Next steps
 
 1. Possible next items: upgrade test from the distributions' Perl
-   smbldap-tools 0.9.x packages; man pages / shell completion; CI that runs
+   smbldap-tools 0.9.x packages; zsh completion; CI that runs
    the container builds and integration tests; integration tests against
    389-ds or a RHEL-family slapd; ldaps:// (port 636).
 2. Remaining backlog items below.
@@ -289,6 +311,12 @@ Integration test layout (tests/integration/):
   (copied to debian/ by make; changelog generated). Verified in containers:
   Rocky 9 + 10, Fedora 45, Debian 12 + 13, Ubuntu 24.04 (build, %check /
   pybuild unit tests, clean install, smoke run).
-  - Further, not yet scheduled: smb.conf fallback for settings (Perl
-    get_parameter / `net getlocalsid`); porting the migration scripts;
-    man pages and shell completion.
+  - ~~smb.conf fallback for settings~~ -- DONE (config/smbconf.py).
+  - ~~Porting the migration scripts~~ -- DONE (`smbldap migrate ...`,
+    shims smbldap-migrate-*; Perl shipped them only as %doc).
+  - ~~Man pages and shell completion~~ -- DONE: cli/docs.py generates
+    doc/man/*.8 (smbldap.8, one page per subcommand, .so aliases for the
+    legacy names) and doc/completion/smbldap (bash); output is COMMITTED
+    and test_docs.py fails when stale -> run `make docs` after any CLI
+    change. Packages install them (RPM %files, debian .manpages/.install;
+    completion symlinks for every smbldap-* binary).

@@ -102,6 +102,10 @@ SHIMS = {
     "groupadd": ["group", "add"], "groupdel": ["group", "del"], "groupmod": ["group", "mod"],
     "groupshow": ["group", "show"], "grouplist": ["group", "list"],
     "populate": ["populate"], "passwd": ["passwd"],
+    "migrate-unix-accounts": ["migrate", "unix-accounts"],
+    "migrate-unix-groups": ["migrate", "unix-groups"],
+    "migrate-pwdump-accounts": ["migrate", "pwdump-accounts"],
+    "migrate-pwdump-groups": ["migrate", "pwdump-groups"],
 }
 
 
@@ -110,7 +114,7 @@ def test_shims_only_translate_argv(name, prefix, monkeypatch):
     seen = []
     monkeypatch.setattr(shims, "main", lambda argv: seen.append(argv) or 0)
     monkeypatch.setattr("sys.argv", ["smbldap-" + name, "-a", "bob"])
-    assert getattr(shims, name)() == 0
+    assert getattr(shims, name.replace("-", "_"))() == 0
     assert seen == [prefix + ["-a", "bob"]]
 
 

@@ -35,6 +35,10 @@ smbldap-groupshow = "smbldap_tools.cli.shims:groupshow"
 smbldap-grouplist = "smbldap_tools.cli.shims:grouplist"
 smbldap-populate = "smbldap_tools.cli.shims:populate"
 smbldap-passwd   = "smbldap_tools.cli.shims:passwd"
+smbldap-migrate-unix-accounts = "smbldap_tools.cli.shims:migrate_unix_accounts"
+smbldap-migrate-unix-groups = "smbldap_tools.cli.shims:migrate_unix_groups"
+smbldap-migrate-pwdump-accounts = "smbldap_tools.cli.shims:migrate_pwdump_accounts"
+smbldap-migrate-pwdump-groups = "smbldap_tools.cli.shims:migrate_pwdump_groups"
 
 [tool.setuptools.dynamic]
 version = { attr = "smbldap_tools.__version__" }

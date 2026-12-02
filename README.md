@@ -92,10 +92,14 @@ smbldap [-c FILE] user  add|del|mod|show|list|info ...
 smbldap [-c FILE] group add|del|mod|show|list ...
 smbldap [-c FILE] populate ...
 smbldap [-c FILE] passwd ...
+smbldap [-c FILE] migrate unix-accounts|unix-groups|pwdump-accounts|pwdump-groups ...
 smbldap [-c FILE] config validate|show
 ```
 
-`smbldap COMMAND --help` describes each one.
+`smbldap COMMAND --help` describes each one. The packages also install
+man pages (`man smbldap`, `man smbldap-user-add`, and the legacy names such
+as `man smbldap-useradd`) and bash completion for `smbldap` and every
+legacy command (subcommands, options, user and group names).
 
 ### Legacy command names
 
@@ -111,6 +115,8 @@ operation:
 | `smbldap-groupshow` / `-grouplist` | `smbldap group show` / `list` |
 | `smbldap-populate` | `smbldap populate` |
 | `smbldap-passwd` | `smbldap passwd` |
+| `smbldap-migrate-unix-accounts` / `-unix-groups` | `smbldap migrate unix-accounts` / `unix-groups` |
+| `smbldap-migrate-pwdump-accounts` / `-pwdump-groups` | `smbldap migrate pwdump-accounts` / `pwdump-groups` |
 
 `smbldap-config`, the old interactive configuration editor, is replaced by
 `smbldap config validate` and `smbldap config show`.
@@ -272,6 +278,42 @@ creates the same tree as before. Differences:
   dropped), and the list (`-l`) shows it.
 - Exit code 2 for a comma in a field (it was 6).
 
+### Migration (`smbldap migrate`)
+
+Ports of the old `doc/migration_scripts`, with the same options:
+
+```bash
+# passwd + shadow (or -M FreeBSD master.passwd, or -S shadow alone);
+# -a adds sambaSamAccount, -n -v shows the LDIF without writing
+smbldap migrate unix-accounts -P /etc/passwd -S /etc/shadow
+smbldap migrate unix-groups -a -G /etc/group
+# Windows: pwdump output and `net group NAME` output (files or stdin)
+smbldap migrate pwdump-accounts -A "-m" pwdump.txt
+smbldap migrate pwdump-groups -r < domain-admins.txt
+```
+
+Every line becomes a new entry or updates the existing one (attributes are
+added or replaced, never removed); filter system accounts out of the files
+first. Problems with single lines are warnings and the exit code is 1.
+Differences from the old scripts:
+
+- `x` in the passwd password field is skipped (the old script stored
+  `{crypt}x`), and shadow fields that are `0` are imported (they were
+  dropped).
+- `-a` takes the sambaSID from the domain's RID settings, like `user add`
+  (the scripts always used 2 * uid + 1000 and 2 * gid + 1001), and skips
+  entries whose SID is already used instead of writing an invalid entry.
+- `pwdump-accounts`: hashes that are not 32 hex digits (`NO PASSWORD***`)
+  are not imported; the LM hash only with `lanmanPassword="1"`, otherwise
+  `sambaLMPassword` is the disabled marker; `%U` in `userSmbHome` is
+  replaced; gecos and the home path are only set on people, not computers;
+  an existing account without `sambaSamAccount` is reported (add it with
+  `user mod -a`) instead of failing in `useradd`.
+- `pwdump-groups`: `-C`, `-U` and `-r` work (the old script ignored them),
+  several groups can be in one input, Windows line ends are handled, and
+  member names are separated by two or more blanks (as `net group` pads
+  them), so nested groups like `*Domain Admins` stay whole.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -327,8 +369,17 @@ Differences from the Perl parser:
   error, and an unknown name is left as it is (Perl replaced it by the bare
   name). `$name` without braces is not expanded, as before.
 - `sambaUnixIdPooldn` defaults to the `sambaDomainName=<sambaDomain>,<suffix>`
-  entry, as before. Unlike the Perl version, settings are not read from
-  Samba's `smb.conf` as a fallback; put them in `smbldap.conf`.
+  entry, as before.
+- As before, settings that are missing or empty in `smbldap.conf` are taken
+  from the `[global]` section of Samba's `smb.conf`: `sambaDomain`
+  (`workgroup`), `suffix` (`ldap suffix`), `usersdn`, `groupsdn`,
+  `computersdn` and `idmapdn` (`ldap user|group|machine|idmap suffix`), and
+  an empty `SID` from `net getlocalsid`. Unlike Perl, a missing `smb.conf`
+  or a failing `net` is not fatal by itself (only commands that need the
+  value complain), `${suffix}` in `smbldap.conf` sees a `suffix` taken from
+  `smb.conf`, and `smbldap config show` marks the values that came from
+  Samba. `include =` lines in `smb.conf` are not followed (nor were they
+  before).
 - Name-service caches: after every change the affected entries are
   invalidated in SSSD (`sss_cache -u <user>` / `-g <group>`, including old
   and new names on renames and the groups whose membership changed;
@@ -356,6 +407,7 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -e ".[dev]"
 make test               # unit tests, no LDAP server needed
+make docs PYTHON=.venv/bin/python   # after CLI changes: regenerate doc/man, doc/completion
 ```
 
 ### Integration tests against a real OpenLDAP server
