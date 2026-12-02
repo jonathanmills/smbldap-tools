@@ -148,7 +148,7 @@ def cmd_unix_groups(args: argparse.Namespace) -> int:
             try:
                 f = split_fields(line, 4, "group")
                 draft = group_draft(d, name)
-                apply_group(draft, *f)
+                names = apply_group(draft, *f, d=d)
                 if args.samba:
                     add_group_mapping(d, draft, args.dry_run)
                 if args.verbose:
@@ -156,7 +156,7 @@ def cmd_unix_groups(args: argparse.Namespace) -> int:
                 if not args.dry_run:
                     write_draft(session, draft)
                     touched.append(name)
-                    members.extend(draft.get("memberUid"))
+                    members.extend(names)
             except (ValueError, LdapError, ModelError) as exc:
                 log.warning("%s: %s", name, exc)
                 errors += 1
@@ -295,18 +295,25 @@ def cmd_pwdump_groups(args: argparse.Namespace) -> int:
                 if entry is not None and args.no_update:
                     _display("not updated:", g.name, g.members)
                     continue
+                members = flatten_members(d, g.members, args.recursive)
+                # RFC 2307: any name goes into memberUid (as in Perl);
+                # 2307bis: member DNs, so only LDAP accounts
+                pairs = d.resolve_members(members) if d.rfc2307bis else \
+                    [(m, None) for m in members]
                 if entry is None:
-                    if main(["group", "add", g.name]) != common.EXIT_OK:
+                    argv = ["group", "add", g.name]
+                    if d.rfc2307bis:   # a 2307bis group is created with its members
+                        argv[2:2] = ["-m", ",".join(uid for uid, _ in pairs)]
+                    if main(argv) != common.EXIT_OK:
                         raise ModelError("could not be created, skipping")
                     entry = d.group(g.name)
                     if entry is None:
                         raise ModelError("not found after `group add`")
-                members = flatten_members(d, g.members, args.recursive)
-                new = list(dict.fromkeys([*entry.values("memberUid"), *members]))
-                session.modify(entry.dn, [("replace", "memberUid", new)])
-                print(f"Group {g.name} now has {len(new)} member(s)", file=sys.stderr)
+                d.update_group_members(entry.dn, add=pairs)
+                count = len(d.member_names(d.group(g.name)))
+                print(f"Group {g.name} now has {count} member(s)", file=sys.stderr)
                 touched.append(g.name)
-                users.extend(members)
+                users.extend(uid for uid, _ in pairs)
             except (LdapError, ModelError) as exc:
                 log.warning("%s: %s", g.name, exc)
                 errors += 1

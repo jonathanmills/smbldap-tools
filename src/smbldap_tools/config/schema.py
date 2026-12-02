@@ -54,7 +54,11 @@ DEFAULTS = {
     "slappasswd": "/usr/sbin/slappasswd",
     "nscd": "/usr/sbin/nscd",
     "sss_cache": "/usr/sbin/sss_cache",
+    "groupSchema": "rfc2307",
+    "groupMemberUid": "0",
 }
+
+GROUP_SCHEMAS = ("rfc2307", "rfc2307bis")
 
 HASH_SCHEMES = ("CLEARTEXT", "CRYPT", "MD5", "SMD5", "SHA", "SSHA")
 
@@ -138,6 +142,10 @@ class SmbldapConfig:
     nscd: str = DEFAULTS["nscd"]  # cache to invalidate after changes; "" disables
     sss_cache: str = DEFAULTS["sss_cache"]  # SSSD cache tool; "" disables
     no_banner: str = ""
+    # rfc2307: posixGroup + memberUid; rfc2307bis: groupOfNames + posixGroup
+    # with member DNs (and memberUid too if groupMemberUid is on)
+    groupSchema: str = DEFAULTS["groupSchema"]
+    groupMemberUid: str = DEFAULTS["groupMemberUid"]
 
     @classmethod
     def from_dict(cls, raw: dict[str, str]) -> "SmbldapConfig":
@@ -182,6 +190,12 @@ class SmbldapConfig:
             port = getattr(cfg, key)
             if port and not (port.isdigit() and 0 < int(port) < 65536):
                 raise ConfigError(f"{key} must be a TCP port number, got {port!r}")
+        cfg.groupSchema = cfg.groupSchema.lower()
+        if cfg.groupSchema not in GROUP_SCHEMAS:
+            raise ConfigError(f"groupSchema must be {' or '.join(GROUP_SCHEMAS)}, "
+                              f"got {cfg.groupSchema!r}")
+        if cfg.groupMemberUid not in {"0", "1", ""}:
+            raise ConfigError(f"groupMemberUid must be 0 or 1, got {cfg.groupMemberUid!r}")
         if cfg.scope not in {"base", "one", "sub"}:
             raise ConfigError(f"scope must be base|one|sub, got {cfg.scope!r}")
         for f in DN_FIELDS:

@@ -23,7 +23,8 @@ import re
 
 from . import samba
 from .config.schema import SmbldapConfig
-from .ldap_client import Change, Entry, Session
+from .ldap_client import (RC_ATTRIBUTE_OR_VALUE_EXISTS, RC_NO_SUCH_ATTRIBUTE, Change, Entry,
+                          LdapError, Session, split_dn)
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +46,25 @@ GROUP_TYPE_IDS = {name: num for num, name in GROUP_TYPES.items()}
 
 #: How many allocation attempts before giving up (conflicts + used numbers).
 MAX_ALLOCATION_TRIES = 1000
+
+#: result codes of a membership modify that raced with the server (refint)
+RETRY_RESULTS = (RC_NO_SUCH_ATTRIBUTE, RC_ATTRIBUTE_OR_VALUE_EXISTS)
+
+
+def _dn_key(dn: str) -> str:
+    """Rough DN comparison key: case and blanks around separators ignored."""
+    return ",".join("=".join(p.strip() for p in rdn.split("=", 1)) for rdn in dn.lower().split(","))
+
+
+def _same_dn(a: str, b: str) -> bool:
+    return _dn_key(a) == _dn_key(b)
+
+
+def _find_dn(values, dn: str) -> str | None:
+    for value in values:
+        if _same_dn(value, dn):
+            return value
+    return None
 
 
 class ModelError(Exception):
@@ -206,10 +226,9 @@ class Directory:
         return self.session.search(self._require("groupsdn"), filt, attrs=attrs)
 
     def groups_of(self, user: str) -> list[str]:
-        """Names of the groups that list `user` in memberUid."""
-        entries = self.session.search(
-            self._require("groupsdn"),
-            f"(&(objectClass=posixGroup)(memberUid={escape_filter(user)}))", attrs=["cn"])
+        """Names of the groups that list `user` (memberUid, or in 2307bis its DN)."""
+        entry = self.user(user) if self.rfc2307bis else None
+        entries = self.groups_with_member(user, entry.dn if entry is not None else None)
         return [e.get("cn") or "" for e in entries]
 
     def group_by_gid(self, gid: int) -> Entry | None:
@@ -305,6 +324,125 @@ class Directory:
         # sambaNextRid holds the latest RID handed out, not the next one.
         return self._next_id("sambaNextRid", self.domain_entry, self.rid_is_free, bias=1)
 
+    # -------------------------------------------------------- membership
+    #
+    # groupSchema rfc2307: members are memberUid names on posixGroup entries.
+    # rfc2307bis: groups are groupOfNames + posixGroup, members are member
+    # DNs (plus memberUid if groupMemberUid is on). Removing a member clears
+    # both forms; memberOf is never written (the server computes it). Every
+    # group change re-reads the group first, so it is safe when the server's
+    # refint overlay already rewrote member DNs (user renames and deletes).
+
+    @property
+    def rfc2307bis(self) -> bool:
+        return self.cfg.groupSchema == "rfc2307bis"
+
+    @property
+    def writes_member_uid(self) -> bool:
+        return not self.rfc2307bis or self.cfg.groupMemberUid == "1"
+
+    def group_object_classes(self) -> list[str]:
+        if self.rfc2307bis:
+            return ["top", "groupOfNames", "posixGroup"]
+        return ["top", "posixGroup"]
+
+    def member_filter(self, uid: str, dn: str | None = None) -> str:
+        """Filter for the groups listing a user (by name and, in 2307bis, DN)."""
+        by_uid = f"(memberUid={escape_filter(uid)})"
+        if self.rfc2307bis and dn:
+            return f"(|(member={escape_filter(dn)}){by_uid})"
+        return by_uid
+
+    def groups_with_member(self, uid: str, dn: str | None = None) -> list[Entry]:
+        return self.session.search(
+            self._require("groupsdn"),
+            f"(&(objectClass=posixGroup){self.member_filter(uid, dn)})",
+            attrs=["objectClass", "cn", "gidNumber", "member", "memberUid"])
+
+    @staticmethod
+    def member_names(group: Entry) -> list[str]:
+        """Member names of a group: memberUid values, then the uid of every
+        member DN whose first RDN is uid= (other DNs, e.g. nested groups,
+        are given as DNs)."""
+        names = list(group.values("memberUid"))
+        for dn in group.values("member"):
+            rdn = split_dn(dn)[0] if dn else ("", "")
+            name = unescape_rdn_value(rdn[1]) if rdn[0].lower() == "uid" else dn
+            if name not in names:
+                names.append(name)
+        return names
+
+    def is_member(self, group: Entry, uid: str, dn: str | None = None) -> bool:
+        if self.rfc2307bis and dn and _find_dn(group.values("member"), dn) is not None:
+            return True
+        return uid in group.values("memberUid")
+
+    def member_changes(self, group: Entry, add: list[tuple[str, str | None]] = (),
+                       remove: list[tuple[str, str | None]] = ()) -> list[Change]:
+        """The modify changes that add/remove (uid, dn) members, for the
+        values that actually need changing. Refuses to leave a groupOfNames
+        group without members (RFC 2307bis groups cannot be empty)."""
+        members = list(group.values("member"))
+        uids = list(group.values("memberUid"))
+        new_members = [m for m in members
+                       if not any(dn and _same_dn(m, dn) for _, dn in remove)]
+        new_uids = [u for u in uids if u not in {uid for uid, _ in remove}]
+        for uid, dn in add:
+            if self.rfc2307bis and dn and _find_dn(new_members, dn) is None:
+                new_members.append(dn)
+            if self.writes_member_uid and uid not in new_uids:
+                new_uids.append(uid)
+        if self.rfc2307bis and group.has_object_class("groupOfNames") and not new_members:
+            name = group.get("cn") or group.dn
+            raise ModelError(f"group {name} would have no members left; RFC 2307bis groups "
+                             "cannot be empty (add another member first, or delete the group)")
+        changes: list[Change] = []
+        for attr, old, new, same in (("member", members, new_members, _same_dn),
+                                     ("memberUid", uids, new_uids, str.__eq__)):
+            gone = [v for v in old if not any(same(v, n) for n in new)]
+            added = [v for v in new if not any(same(v, o) for o in old)]
+            if gone:
+                changes.append(("delete", attr, gone))
+            if added:
+                changes.append(("add", attr, added))
+        return changes
+
+    def update_group_members(self, group_dn: str, add: list[tuple[str, str | None]] = (),
+                             remove: list[tuple[str, str | None]] = ()) -> bool:
+        """Re-read the group, then write member_changes(); if the server
+        changed it in between (refint), read again and retry. Returns
+        False if nothing had to change."""
+        for attempt in range(3):
+            found = self.session.search(group_dn, "(objectClass=*)", scope="base",
+                                        attrs=["objectClass", "cn", "member", "memberUid"])
+            if not found:
+                raise ModelError(f"group {group_dn} disappeared")
+            changes = self.member_changes(found[0], add, remove)
+            if not changes:
+                return False
+            try:
+                self.session.modify(group_dn, changes, permissive=True)
+                return True
+            except LdapError as exc:
+                if getattr(exc, "result", None) not in RETRY_RESULTS or attempt == 2:
+                    raise
+        return False  # pragma: no cover
+
+    def resolve_members(self, names: list[str]) -> list[tuple[str, str | None]]:
+        """(uid, dn) for each name, in order (duplicates kept); unknown names
+        (and, in 2307bis, users that are not in LDAP) are skipped with a warning."""
+        out: list[tuple[str, str | None]] = []
+        for member in names:
+            uid, user = self._resolve_member(member)
+            if uid is None:
+                log.warning("user does not exist: %s", member)
+            elif self.rfc2307bis and user is None:
+                log.warning("%s is not an LDAP account; RFC 2307bis groups list member "
+                            "DNs, so it is not added", member)
+            else:
+                out.append((uid, user.dn if user is not None else None))
+        return out
+
     # --------------------------------------------------- group mutations
 
     def group_dn(self, name: str) -> str:
@@ -338,19 +476,29 @@ class Directory:
 
     def add_group(self, name: str, gid: int | None = None, allow_duplicate_gid: bool = False,
                   sid: str | None = None, rid: int | None = None, auto_map: bool = False,
-                  group_type: str | None = None, aix: bool = False) -> tuple[str, int]:
+                  group_type: str | None = None, aix: bool = False,
+                  members: list[str] = ()) -> tuple[str, int]:
         """Create a posixGroup (optionally Samba-mapped) in one add operation.
-        Returns (dn, gid). Everything is checked before anything is written."""
+        Returns (dn, gid). Everything is checked before anything is written.
+        In RFC 2307bis mode the group needs at least one (LDAP) member."""
         if self.find_groups(name):
             raise ModelError(f"group {name} already exists")
+        resolved = list(dict(self.resolve_members(list(members))).items())
+        if self.rfc2307bis and not any(dn for _, dn in resolved):
+            raise ModelError(f"group {name} needs at least one member: RFC 2307bis groups "
+                             "cannot be empty (give members with -m)")
         if gid is None:
             gid = self.next_gid()
         elif not allow_duplicate_gid:
             self._check_gid_available(gid)
 
         dn = self.group_dn(name)
-        object_classes = ["top", "posixGroup"]
+        object_classes = self.group_object_classes()
         attrs: dict[str, list[str] | str] = {"cn": name, "gidNumber": str(gid)}
+        if self.rfc2307bis:
+            attrs["member"] = [dn for _, dn in resolved if dn]
+        if self.writes_member_uid and resolved:
+            attrs["memberUid"] = [uid for uid, _ in resolved]
 
         group_sid = self.group_sid(gid, sid, rid, auto_map)
         if group_sid:
@@ -420,35 +568,30 @@ class Directory:
             changes.append(("replace", "gidNumber", [str(gid)]))
             effective_gid = gid
 
-        members = set(entry.values("memberUid"))
-        to_add = []
-        for member in add_members:
-            uid, _ = self._resolve_member(member)
-            if uid is None:
-                log.warning("user does not exist: %s", member)
-            elif uid in members or uid in to_add:
+        to_add: list[tuple[str, str | None]] = []
+        for uid, dn in self.resolve_members(list(add_members)):
+            if self.is_member(entry, uid, dn) or any(uid == u for u, _ in to_add):
                 log.warning("user already in the group: %s", uid)
             else:
-                to_add.append(uid)
-        if to_add:
-            changes.append(("add", "memberUid", to_add))
+                to_add.append((uid, dn))
 
         group_sid_now = entry.get("sambaSID")
-        to_remove = []
+        to_remove: list[tuple[str, str | None]] = []
         for member in remove_members:
             uid, user = self._resolve_member(member)
             uid = uid or member
+            dn = user.dn if user is not None else None
             if (user is not None and group_sid_now
                     and user.get("sambaPrimaryGroupSID") == group_sid_now):
                 # The Perl script meant to do this but read the attribute
                 # from the group entry, so the check never fired.
                 log.warning("cannot remove user from their primary group: %s", uid)
-            elif uid not in members:
+            elif not self.is_member(entry, uid, dn):
                 log.warning("user is not in the group: %s", uid)
-            elif uid not in to_remove:
-                to_remove.append(uid)
-        if to_remove:
-            changes.append(("delete", "memberUid", to_remove))
+            elif all(uid != u for u, _ in to_remove):
+                to_remove.append((uid, dn))
+        if to_add or to_remove:
+            changes.extend(self.member_changes(entry, to_add, to_remove))
 
         new_sid = self.group_sid(effective_gid, sid, rid, auto_map)
         mapped = entry.has_object_class("sambaGroupMapping")
@@ -485,15 +628,18 @@ class Directory:
             attrs=["uid"])
 
     def delete_user(self, entry: Entry) -> list[str]:
-        """Remove the user from every group's memberUid, then delete the
-        entry (smbldap-userdel order). Returns the groups it was removed from."""
+        """Remove the user from every group (memberUid, and member DN in
+        2307bis), then delete the entry (smbldap-userdel order). In 2307bis
+        nothing is changed if the user is the last member of a group.
+        Returns the groups it was removed from."""
         uid = entry.get("uid") or ""
+        me = [(uid, entry.dn)]
+        groups = self.groups_with_member(uid, entry.dn)
+        for group in groups:
+            self.member_changes(group, remove=me)   # raises for a last member
         removed = []
-        for group in self.session.search(
-                self._require("groupsdn"),
-                f"(&(objectClass=posixGroup)(memberUid={escape_filter(uid)}))",
-                attrs=["cn"]):
-            self.session.modify(group.dn, [("delete", "memberUid", [uid])])
+        for group in groups:
+            self.update_group_members(group.dn, remove=me)
             removed.append(group.get("cn") or group.dn)
         self.session.delete(entry.dn)
         return removed

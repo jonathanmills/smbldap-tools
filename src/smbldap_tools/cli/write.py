@@ -79,6 +79,9 @@ def add_group_add_args(p: argparse.ArgumentParser) -> None:
                    help="allow a gid that is already in use")
     p.add_argument("-p", dest="print_gid", action="store_true",
                    help="print the new group's gid on stdout")
+    p.add_argument("-m", dest="members", metavar="USERS",
+                   help="initial members (comma-separated; required with "
+                        'groupSchema="rfc2307bis")')
     p.add_argument("group", help="group name")
 
 
@@ -87,11 +90,12 @@ def cmd_group_add(args: argparse.Namespace) -> int:
         return _usage_error("-t only applies to a Samba-mapped group; add -a, -r or -s")
     cfg = common.load(args)
     with common.connect(cfg, write=True) as session:
+        members = split_members(args.members)
         _, gid = Directory(session, cfg.values).add_group(
             args.group, gid=args.gid, allow_duplicate_gid=args.allow_duplicate_gid,
             sid=args.sid, rid=args.rid, auto_map=args.auto_map,
-            group_type=args.group_type, aix=args.aix)
-    common.invalidate_caches(cfg, Invalidation().add_groups(args.group))
+            group_type=args.group_type, aix=args.aix, members=members)
+    common.invalidate_caches(cfg, Invalidation().add_groups(args.group).add_users(*members))
     if args.print_gid:
         print(gid)
     return common.EXIT_OK
@@ -482,7 +486,7 @@ def cmd_user_mod(args: argparse.Namespace) -> int:
         usermod.apply_user_mod(d, plan, confirm_ous=_confirm_ous)
     common.invalidate_caches(cfg, Invalidation()
                              .add_users(plan.entry.get("uid"), plan.new_name)
-                             .add_groups(*(rdn_value(dn) for dn in plan.group_changes)))
+                             .add_groups(*(rdn_value(dn) for dn in plan.group_ops)))
     if args.run_passwd:
         from . import main
         argv = (["-c", args.config] if args.config else [])

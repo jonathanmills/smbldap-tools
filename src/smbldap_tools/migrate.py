@@ -182,16 +182,35 @@ def apply_shadow(draft: Draft, user: str, pwd: str, *values: str) -> None:
             draft.set(attr, value)
 
 
-def apply_group(draft: Draft, group: str, pwd: str, gid: str, users: str) -> None:
-    """posixGroup attributes from a group line (Perl migrate_group)."""
-    draft.add_class("posixGroup")
+def apply_group(draft: Draft, group: str, pwd: str, gid: str, users: str,
+                d: Directory | None = None) -> list[str]:
+    """posixGroup attributes from a group line (Perl migrate_group); the
+    members replace the group's members if the line lists any. With
+    groupSchema rfc2307bis (`d`), groupOfNames + member DNs, and an empty
+    group is an error. Returns the member names."""
+    bis = d is not None and d.rfc2307bis
+    for oc in (d.group_object_classes() if d is not None else ["posixGroup"]):
+        if oc != "top":
+            draft.add_class(oc)
     draft.set("cn", group)
     _set_password(draft, pwd)
     if gid:
         draft.set("gidNumber", gid)
-    members = list(dict.fromkeys(u for u in users.split(",") if u))
-    if members:
-        draft.set("memberUid", *members)
+    names = list(dict.fromkeys(u for u in users.split(",") if u))
+    if names and bis:
+        resolved = d.resolve_members(names)
+        draft.set("member", *dict.fromkeys(dn for _, dn in resolved if dn))
+        names = [uid for uid, _ in resolved]
+        if d.writes_member_uid:
+            draft.set("memberUid", *names)
+        elif draft.get("memberUid"):
+            draft.set("memberUid")   # 2307bis without memberUid: drop stale values
+    elif names:
+        draft.set("memberUid", *names)
+    if bis and not draft.get("member"):
+        raise ValueError(f"group {group} has no LDAP members; RFC 2307bis groups "
+                         "cannot be empty")
+    return names
 
 
 def _free_sid(d: Directory, draft: Draft, sid: str) -> bool:
@@ -372,5 +391,5 @@ def flatten_members(d: Directory, members: list[str], recursive: bool,
             log.warning("nested group not added: %s", name)
             continue
         seen.add(name.lower())
-        out.extend(flatten_members(d, list(group.values("memberUid")), recursive, seen))
+        out.extend(flatten_members(d, d.member_names(group), recursive, seen))
     return list(dict.fromkeys(out))

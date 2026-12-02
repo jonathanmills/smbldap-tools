@@ -5,7 +5,7 @@
 """smbldap migrate ... against a real OpenLDAP server: the server checks
 the schema of the entries the migration builds, and binds check the
 imported crypt hashes."""
-from slapd_helpers import DOMAIN_SID, SUFFIX, can_bind, directory
+from slapd_helpers import BIS, DOMAIN_SID, SUFFIX, can_bind, directory
 from smbldap_tools import samba
 from smbldap_tools.cli import main
 
@@ -54,7 +54,9 @@ def test_unix_accounts_and_groups(populated, tmp_path, capsys):
     rc, _, err = run(capsys, "migrate", "unix-groups", "-a", "-G", group)
     assert rc == 0, err
     devs = lookup("group", "devs")
-    assert devs.values("memberUid") == ("carol", "dave")
+    # dave is only an `account` (shadow) entry: no posixAccount DN for 2307bis
+    assert directory().member_names(devs) == (["carol"] if BIS else ["carol", "dave"])
+    assert devs.has_object_class("groupOfNames") == BIS
     assert devs.get("sambaSID") == f"{DOMAIN_SID}-1002"
     assert devs.get("sambaGroupType") == "2"
 
@@ -86,4 +88,5 @@ def test_pwdump(populated, tmp_path, capsys):
                                     "The command completed successfully."]))
     rc, _, err = run(capsys, "migrate", "pwdump-groups", str(groups))
     assert rc == 0, err
-    assert lookup("group", "Print Operators").values("memberUid") == ("carol", "root")
+    assert sorted(directory().member_names(lookup("group", "Print Operators"))) == \
+        ["carol", "root"]

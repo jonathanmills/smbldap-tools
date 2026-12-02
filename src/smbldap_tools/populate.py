@@ -49,6 +49,21 @@ WELL_KNOWN_GROUPS = (
      "Netbios Domain Supports file replication in a sambaDomainName"),
 )
 
+#: RFC 2307bis groups (groupOfNames) cannot be empty: initial members of the
+#: well-known groups, by gid ("guest" = the guest account, else the admin).
+BIS_GUEST_GROUPS = (514,)
+
+
+def initial_members(cfg, o: "PopulateOptions") -> list[tuple[str, str]]:
+    """(group, member) for the well-known groups: in RFC 2307 only Domain
+    Admins gets the admin account (as in Perl); in 2307bis every group needs
+    a member: the guest account for Domain Guests, the admin for the rest."""
+    if cfg.groupSchema != "rfc2307bis":
+        return [("Domain Admins", o.admin_name)]
+    return [(name, o.guest_name if gid in BIS_GUEST_GROUPS else o.admin_name)
+            for name, gid, _, _, _ in WELL_KNOWN_GROUPS]
+
+
 #: Samba's marker for "this account has no password" (used for the guest).
 NO_PASSWORD = "NO PASSWORD" + "X" * 21
 
@@ -173,15 +188,22 @@ def build_entries(cfg, o: PopulateOptions) -> list[Record]:
         "loginShell": ["/bin/false"],
     })
 
+    bis = cfg.groupSchema == "rfc2307bis"
+    member_uids = not bis or cfg.groupMemberUid == "1"
+    first_member = dict(initial_members(cfg, o))
     for name, gid, rid_or_sid, gtype, description in WELL_KNOWN_GROUPS:
+        classes = ["top", "groupOfNames", "posixGroup"] if bis else ["top", "posixGroup"]
         attrs = {
-            "objectClass": ["top", "posixGroup", "sambaGroupMapping"], "cn": [name],
+            "objectClass": classes + ["sambaGroupMapping"], "cn": [name],
             "gidNumber": [str(gid)], "description": [description],
             "sambaSID": [rid_or_sid if isinstance(rid_or_sid, str) else f"{sid}-{rid_or_sid}"],
             "sambaGroupType": [str(gtype)], "displayName": [name],
         }
-        if gid == 512:
-            attrs["memberUid"] = [admin]
+        member = first_member.get(name)
+        if member and bis:
+            attrs["member"] = [f"uid={escape_rdn_value(member)},{cfg.usersdn}"]
+        if member and member_uids:
+            attrs["memberUid"] = [member]
         put(f"cn={escape_rdn_value(name)},{cfg.groupsdn}", attrs)
 
     return [(dns[key], attrs) for key, attrs in entries.items()]

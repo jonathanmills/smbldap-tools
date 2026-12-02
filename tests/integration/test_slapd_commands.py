@@ -47,13 +47,18 @@ def group(name):
         d.session.close()
 
 
+def members(name):
+    """Member names of a group in either schema (memberUid or member DNs)."""
+    return tuple(directory().member_names(group(name)))
+
+
 # --------------------------------------------------------------- populate
 
 def test_populate_creates_tree_and_rerun_is_harmless(populated, capsys):
     d = directory()
     try:
         assert d.user("root").get("sambaSID") == f"{DOMAIN_SID}-500"
-        assert d.group("Domain Admins").values("memberUid") == ("root",)
+        assert d.member_names(d.group("Domain Admins")) == ["root"]
         assert d.next_uid() == 1000
     finally:
         d.session.close()
@@ -90,7 +95,7 @@ def test_user_add_samba_user_passes_schema(populated, capsys):
     assert e.values("mail") == ("carol@example.com", "c.smith@example.org")
     # misc.schema declares mailRoutingAddress SINGLE-VALUE: read from the server
     assert e.values("mailRoutingAddress") == ("fw1@x.org,fw2@x.org",)
-    assert "carol" in group("Domain Admins").values("memberUid")
+    assert "carol" in members("Domain Admins")
 
 
 def test_user_add_computer_accounts(populated, capsys, answers):
@@ -180,7 +185,7 @@ def test_user_mod_rename_move_and_attributes(populated, capsys, as_root, answers
     assert e.get("title") is None                      # replace with no values = delete
     assert e.has_object_class("sambaSamAccount") and e.get("sambaKickoffTime")
     assert (e.get("cn"), e.get("sn"), e.get("givenName")) == ("david", "david", "david")
-    assert group("Domain Admins").values("memberUid") == ("root", "david")
+    assert members("Domain Admins") == ("root", "david")
 
 
 def test_user_mod_lock_unlock_and_groups(populated, capsys, as_root, answers):
@@ -193,7 +198,7 @@ def test_user_mod_lock_unlock_and_groups(populated, capsys, as_root, answers):
     assert "D" in user("erin").get("sambaAcctFlags")
     assert run(capsys, "user", "mod", "-U", "-J", "-G", "+Domain Users", "erin")[0] == 0
     assert can_bind(dn, "pw-erin")
-    assert "erin" in group("Domain Users").values("memberUid")
+    assert "erin" in members("Domain Users")
 
 
 # --------------------------------------------------------- user del/show
@@ -206,13 +211,13 @@ def test_user_show_list_and_del(populated, capsys):
     assert "frank" in out and "nobody" in out
     assert run(capsys, "user", "del", "frank")[0] == 0
     assert user("frank") is None
-    assert group("Domain Admins").values("memberUid") == ("root",)
+    assert members("Domain Admins") == ("root",)
 
 
 # ---------------------------------------------------------------- groups
 
 def test_group_commands(populated, capsys):
-    rc, out, _ = run(capsys, "group", "add", "-a", "-t", "local", "-p", "devs")
+    rc, out, _ = run(capsys, "group", "add", "-a", "-t", "local", "-p", "-m", "root", "devs")
     assert rc == 0 and out.strip() == "1000"
     assert group("devs").get("sambaSID") == f"{DOMAIN_SID}-1001"  # next RID from the counter
     assert run(capsys, "user", "add", "gina")[0] == 0
@@ -220,9 +225,9 @@ def test_group_commands(populated, capsys):
     g = group("developers")
     assert g.dn == f"cn=developers,{GROUPS}"
     assert g.get("displayName") == "developers"
-    assert set(g.values("memberUid")) == {"gina", "root"}
+    assert set(members("developers")) == {"gina", "root"}
     assert run(capsys, "group", "mod", "-x", "root", "developers")[0] == 0
-    assert group("developers").values("memberUid") == ("gina",)
+    assert members("developers") == ("gina",)
     rc, out, _ = run(capsys, "group", "list", "-dtS", "dev*")
     assert "developers" in out and "local" in out
     assert run(capsys, "group", "del", "developers")[0] == 0
