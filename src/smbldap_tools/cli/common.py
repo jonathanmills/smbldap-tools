@@ -16,6 +16,7 @@ EXIT_OK = 0
 EXIT_LDAP = 1
 EXIT_CONFIG = 2
 EXIT_NOT_IMPLEMENTED = 3
+EXIT_INTERRUPTED = 130  # 128 + SIGINT: Ctrl-C at a prompt aborts cleanly
 
 PROG = "smbldap"
 

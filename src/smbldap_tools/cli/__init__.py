@@ -20,8 +20,8 @@ from ..ldap_client import LdapError
 from ..models import ModelError, UnsupportedError
 from ..passwords import PasswordError
 from . import migrate, passwd, populate, read, userinfo, write
-from .common import (EXIT_CONFIG, EXIT_LDAP, EXIT_NOT_IMPLEMENTED, EXIT_OK,  # noqa: F401
-                     PROG, load)
+from .common import (EXIT_CONFIG, EXIT_INTERRUPTED, EXIT_LDAP, EXIT_NOT_IMPLEMENTED,  # noqa: F401
+                     EXIT_OK, PROG, load)
 
 
 # (group, action, help). group None = top-level command.
@@ -214,6 +214,10 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return args.func(args)
+    except KeyboardInterrupt:
+        # Ctrl-C at an interactive prompt: no traceback, shell convention 130
+        print(f"\n{PROG}: aborted", file=sys.stderr)
+        return EXIT_INTERRUPTED
     except (ConfigError, ConfigParseError) as exc:
         print(f"{PROG}: config error: {exc}", file=sys.stderr)
         return EXIT_CONFIG

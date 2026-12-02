@@ -179,6 +179,18 @@ def test_interactive(mock_ldap, as_root, monkeypatch, capsys):
     assert (e.get("cn"), e.get("roomNumber")) == ("Alice Smith", "B12")
 
 
+def test_interactive_ctrl_c_aborts_cleanly(mock_ldap, as_root, monkeypatch, capsys):
+    def interrupt(prompt):
+        raise KeyboardInterrupt
+    monkeypatch.setattr("builtins.input", interrupt)
+    rc, out, err = _run(capsys, "user", "info", "alice")
+    assert rc == 130 and "traceback" not in err.lower()
+    assert "aborted" in err.lower()
+    e = _u(mock_ldap, "alice")
+    assert e.get("gecos") == "Alice Admin"  # unchanged
+    assert mock_ldap.calls == [True] and invalidated(mock_ldap) == []
+
+
 def test_comma_and_nothing_to_change(mock_ldap, as_root, capsys):
     rc, _, err = _run(capsys, "user", "info", "-f", "Smith, Alice", "alice")
     assert rc == 2 and "comma" in err
