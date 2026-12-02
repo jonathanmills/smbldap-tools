@@ -5,7 +5,7 @@
 import os as _os
 import sys as _sys
 
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 
 # Packages built for a distribution that lacks ldap3/pyasn1 for this Python
 # (the EL9 RPM, built for python3.12) ship them in _vendor/. It is appended

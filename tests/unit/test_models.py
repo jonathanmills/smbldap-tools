@@ -133,6 +133,11 @@ def test_rid_base_variants():
     assert _dir(make_session({"sambaNextRid": "3000"})).rid_base() is None
 
 
+def test_rid_base_non_numeric_is_a_model_error():
+    with pytest.raises(ModelError, match="non-numeric sambaAlgorithmicRidBase"):
+        _dir(make_session({"sambaAlgorithmicRidBase": "soon"})).rid_base()
+
+
 def test_algorithmic_user_and_group_rids():
     d = _dir(make_session())
     assert d.user_rid(1000) == 3000

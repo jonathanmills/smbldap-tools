@@ -280,3 +280,40 @@ def test_pwdump_groups_no_create(ldap, tmp_path, capsys):
 def test_ascii_gecos():
     assert migrate.ascii_gecos("J" + chr(233) + "r" + chr(244) + "me " + chr(199) + "a") == \
         "Jerome Ca"
+
+
+def test_empty_user_name_is_a_warning_not_a_crash(ldap, tmp_path, capsys, caplog):
+    passwd = write(tmp_path, "passwd", ":x:1500:100::/home/x:/bin/sh",
+                   "carol:x:1500:100::/home/carol:/bin/sh")
+    rc, _, _ = run(capsys, "migrate", "unix-accounts", "-P", passwd)
+    assert rc == 1
+    assert "empty user name" in caplog.text
+    assert entry(ldap, f"uid=carol,{USERS}") is not None
+
+
+def test_pwdump_nested_commands_keep_the_config_option(ldap, tmp_path, capsys, conf,
+                                                        monkeypatch):
+    # `smbldap -c FILE migrate pwdump-...` spawns `user add` / `group add` via
+    # main(); those calls must get the same -c, like user add -P does.
+    import smbldap_tools.cli as cli_pkg
+    real_main = cli_pkg.main
+    seen = []
+
+    def spy(argv):
+        seen.append(list(argv))
+        return real_main(argv)
+    monkeypatch.setattr(cli_pkg, "main", spy)
+
+    dump = write(tmp_path, "pwdump", f"carol:1105:{LM}:{NT}:::")
+    rc, _, err = run(capsys, "-c", str(conf), "migrate", "pwdump-accounts", dump)
+    assert rc == 0, err
+    assert seen == [["-c", str(conf), "user", "add", "-a", "carol"]]
+    assert f"smbldap -c {conf} user add -a carol" in err
+
+    dump2 = tmp_path / "groups.txt"
+    dump2.write_text(net_group("New Group", "bob"))
+    seen.clear()
+    rc, _, err = run(capsys, "-c", str(conf), "migrate", "pwdump-groups", str(dump2))
+    assert rc == 0, err
+    assert seen == [["-c", str(conf), "group", "add", "New Group"]]
+    assert group(ldap, "New Group").values("memberUid") == ("bob",)

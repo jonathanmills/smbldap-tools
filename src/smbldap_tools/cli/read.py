@@ -215,7 +215,7 @@ def cmd_user_list(args: argparse.Namespace) -> int:
             row += _cell(entry.get("shadowMin"), 10)
         if lock and ad:
             control = entry.get("userAccountControl")
-            row += _cell(None if control is None else
+            row += _cell(None if control is None or not control.isdigit() else
                          "disabled" if int(control) & 2 else "enabled", 10)
             row += _cell(None, 10)
         elif lock:

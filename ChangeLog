@@ -1,3 +1,14 @@
+2026-12-02 <smbldap-tools Python port>
+	* New tag 2.2.1
+	* Bug fixes from a pre-release code scan:
+	  - migrate pwdump-accounts/pwdump-groups now pass -c/--config to the
+	    spawned user add / group add (they used the default config before)
+	  - Ctrl-D at a password prompt exits 130 without a traceback, like Ctrl-C
+	  - a non-numeric sambaAlgorithmicRidBase, group gidNumber or AD
+	    userAccountControl is a clean error (exit 1), not a traceback
+	  - an empty user name in a passwd/shadow line is a per-line warning
+	    (exit 1 at the end), not an IndexError crash
+
 2026-12-01 <smbldap-tools Python port>
 	* New tag 2.2.0
 	* Active Directory: ldapSchema="ad" manages AD users and groups and

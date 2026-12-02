@@ -364,6 +364,9 @@ class Directory:
         entry = self.domain_entry()
         base = entry.get("sambaAlgorithmicRidBase")
         if base is not None:
+            if not base.isdigit():
+                raise ModelError(f"{entry.dn} has a non-numeric "
+                                 f"sambaAlgorithmicRidBase: {base!r}")
             return int(base)
         if entry.get("sambaNextRid") is None:
             return samba.DEFAULT_RID_BASE
@@ -692,7 +695,10 @@ class Directory:
             self.not_in_ad("Samba group mapping (-a, -r, -s, -t)")
 
         changes: list[Change] = []
-        current_gid = int(entry.get("gidNumber") or -1)
+        gid_now = entry.get("gidNumber") or ""
+        if gid_now and not gid_now.isdigit():
+            raise ModelError(f"group {name} has a non-numeric gidNumber: {gid_now!r}")
+        current_gid = int(gid_now) if gid_now else -1
         effective_gid = current_gid
         if gid is not None and gid != current_gid:
             if not allow_duplicate_gid:
