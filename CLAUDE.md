@@ -79,6 +79,7 @@ To read the Perl reference implementation, use git history, e.g.
             populate.py     # populate (built-in tree, LDIF import/export)  (DONE, tested)
             userinfo.py     # user info (chfn/chsh-like, root and self-service)  (DONE, tested)
             shims.py        # legacy-name entry points  (DONE, tested)
+            migrate.py      # migrate unix-accounts|unix-groups|pwdump-accounts|pwdump-groups  (DONE, tested)
         models.py           # Directory: lookups, escaping, uid/gid/RID allocation, group mutations  (DONE, tested)
         accounts.py         # user/computer creation (useradd logic), home dir creation  (DONE, tested)
         passwords.py        # userPassword hashes (libcrypt via ctypes), password-change plan  (DONE, tested)
@@ -87,6 +88,7 @@ To read the Perl reference implementation, use git history, e.g.
         ldif.py             # minimal LDIF parse/dump (add records)  (DONE, tested)
         caches.py           # SSSD (sss_cache) + nscd invalidation  (DONE, tested)
         userinfo.py         # gecos fields, update plan, -l formatting  (DONE, tested)
+        migrate.py          # Draft entries, passwd/shadow/group/pwdump/net-group parsing  (DONE, tested)
     tests/
         golden/             # copies of original smbldap.conf + smbldap_bind.conf (test DATA)
         unit/test_parser.py, test_schema.py, test_paths.py, test_secrets.py, test_golden.py
@@ -117,7 +119,7 @@ broken files. RULES for all future code in this project:
     make test-integration     # slapd in a podman/docker container
     make test-integration-in-container   # pytest in a Linux container too (macOS)
 
-Current status: **385 unit tests passed**; **24 integration tests passed**
+Current status: **416 unit tests passed**; **27 integration tests passed**
 against OpenLDAP 2.6 (both a local slapd and the container via
 `make test-integration`, run with podman inside the cloud sandbox and on a
 Mac). macOS has no libcrypt: there the CRYPT tests skip themselves
@@ -274,6 +276,13 @@ Integration test layout (tests/integration/):
   cli.LIST_OPTIONS; main() glues such values to the option before parsing.
 - Warnings go through logging (stderr "smbldap: WARNING: ..."); in tests
   assert them with caplog, not capsys.
+- Options whose value may start with "-" in ONE command only (migrate
+  pwdump-accounts -A/-W "-m -x"; user add -W is a flag) go in
+  cli.COMMAND_LIST_OPTIONS, not LIST_OPTIONS.
+- migrate: per-line problems are warnings (exit 1 at the end); pwdump
+  creates accounts via main(["user", "add", ...]) and groups via
+  main(["group", "add", ...]) like Perl exec'd the scripts. -a follows the
+  domain's RID mode (populate's domain uses sambaNextRid).
 - Every subcommand accepts -?/--help; -h too unless the command uses -h
   itself (user show -h = human-readable, as in smbldap-usershow).
 - Output deviations from Perl are listed in README.md; keep that list current.
@@ -299,5 +308,6 @@ Integration test layout (tests/integration/):
   Rocky 9 + 10, Fedora 45, Debian 12 + 13, Ubuntu 24.04 (build, %check /
   pybuild unit tests, clean install, smoke run).
   - ~~smb.conf fallback for settings~~ -- DONE (config/smbconf.py).
-  - Further, not yet scheduled: porting the migration scripts;
-    man pages and shell completion.
+  - ~~Porting the migration scripts~~ -- DONE (`smbldap migrate ...`,
+    shims smbldap-migrate-*; Perl shipped them only as %doc).
+  - Further, not yet scheduled: man pages and shell completion.

@@ -19,7 +19,7 @@ from ..config import ConfigError, ConfigParseError
 from ..ldap_client import LdapError
 from ..models import ModelError
 from ..passwords import PasswordError
-from . import passwd, populate, read, userinfo, write
+from . import migrate, passwd, populate, read, userinfo, write
 from .common import (EXIT_CONFIG, EXIT_LDAP, EXIT_NOT_IMPLEMENTED, EXIT_OK,  # noqa: F401
                      PROG, load)
 
@@ -39,6 +39,10 @@ COMMANDS: tuple[tuple[str | None, str, str], ...] = (
     ("group", "list", "list groups"),
     (None, "populate", "populate the directory with the base Samba/POSIX entries"),
     (None, "passwd", "change a user's Unix and/or Samba password"),
+    ("migrate", "unix-accounts", "import users from passwd/shadow/master.passwd files"),
+    ("migrate", "unix-groups", "import groups from a group file"),
+    ("migrate", "pwdump-accounts", "import Windows accounts from pwdump output"),
+    ("migrate", "pwdump-groups", "import Windows groups from `net group` output"),
     ("config", "validate", "load the configuration and report problems"),
     ("config", "show", "print the effective configuration (secrets redacted)"),
 )
@@ -46,6 +50,7 @@ COMMANDS: tuple[tuple[str | None, str, str], ...] = (
 GROUP_HELP = {
     "user": "manage user and computer accounts",
     "group": "manage groups",
+    "migrate": "import accounts and groups from Unix files or Windows dumps",
     "config": "check or display the configuration",
 }
 
@@ -90,7 +95,7 @@ def _no_args(p: argparse.ArgumentParser) -> None:
 
 #: Commands implemented in the read/write/passwd modules: key -> (adder, handler).
 _MODULE_COMMANDS = {**read.COMMANDS, **write.COMMANDS, **passwd.COMMANDS,
-                    **populate.COMMANDS, **userinfo.COMMANDS}
+                    **populate.COMMANDS, **userinfo.COMMANDS, **migrate.COMMANDS}
 
 #: (group, action) -> handler. Tests may add entries.
 IMPLEMENTED = {
@@ -158,16 +163,36 @@ def build_parser() -> argparse.ArgumentParser:
 LIST_OPTIONS = {"-G", "--group", "-M", "--mail", "--mailAddresses", "-O", "--mailLocalAddress",
                 "-T", "--mailToAddress", "-Z", "--attr"}
 
+#: The same for one command only: (group, action) -> options.
+COMMAND_LIST_OPTIONS = {
+    ("migrate", "pwdump-accounts"): {"-A", "-W"},   # -A "-m -x": options for user add
+}
+
+
+def _command_of(argv: list[str]) -> tuple[str, ...]:
+    """The first two words that are not global options (-c FILE)."""
+    words: list[str] = []
+    i = 0
+    while i < len(argv) and len(words) < 2:
+        if argv[i] in ("-c", "--config"):
+            i += 2
+            continue
+        if not argv[i].startswith("-"):
+            words.append(argv[i])
+        i += 1
+    return tuple(words)
+
 
 def _attach_dash_values(argv: list[str]) -> list[str]:
     """'-G', '-staff' -> '-G-staff' (and '--group=-staff'), so argparse does
     not take the value for an option."""
+    options = LIST_OPTIONS | COMMAND_LIST_OPTIONS.get(_command_of(argv), set())
     out: list[str] = []
     i = 0
     while i < len(argv):
         arg = argv[i]
         nxt = argv[i + 1] if i + 1 < len(argv) else ""
-        if arg in LIST_OPTIONS and nxt.startswith("-") and nxt not in ("-", "--"):
+        if arg in options and nxt.startswith("-") and nxt not in ("-", "--"):
             out.append(f"{arg}={nxt}" if arg.startswith("--") else arg + nxt)
             i += 2
             continue
