@@ -69,6 +69,8 @@ def cmd_config_show(args: argparse.Namespace) -> int:
     out = [f"# main config: {cfg.paths.main_conf}"]
     for f in fields(cfg.values):
         if f.name != "extra":
+            if f.name in cfg.sources:
+                out.append(f"# {f.name}: from {cfg.sources[f.name]}")
             out.append(f"{f.name}={_quote(getattr(cfg.values, f.name))}")
     if cfg.values.extra:
         out.append("# unknown keys (ignored)")

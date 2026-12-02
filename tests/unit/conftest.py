@@ -9,6 +9,7 @@ from ldap3 import MOCK_SYNC, Connection, Server
 
 from smbldap_tools import models
 from smbldap_tools.cli import common
+from smbldap_tools.config import smbconf
 from smbldap_tools.config.schema import SmbldapConfig
 from smbldap_tools.ldap_client import Session
 
@@ -145,3 +146,15 @@ def no_local_accounts(monkeypatch):
     only the user "localuser" and the gid 4000 exist locally."""
     monkeypatch.setattr(models, "local_user_exists", lambda name: name == "localuser")
     monkeypatch.setattr(models, "local_gid_exists", lambda gid: gid == 4000)
+
+
+#: the real Samba lookups, for the tests of config/smbconf.py
+REAL_READ_SMB_CONF = smbconf.read_smb_conf
+REAL_LOCAL_SID = smbconf.local_sid
+
+
+@pytest.fixture(autouse=True)
+def no_samba(monkeypatch):
+    """Keep tests independent of the machine's smb.conf and `net getlocalsid`."""
+    monkeypatch.setattr(smbconf, "read_smb_conf", lambda path: {})
+    monkeypatch.setattr(smbconf, "local_sid", lambda bindir: None)

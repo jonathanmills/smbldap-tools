@@ -65,6 +65,7 @@ To read the Perl reference implementation, use git history, e.g.
             parser.py       # legacy conf parser (DONE, tested)
             schema.py       # SmbldapConfig dataclass, defaults, validation, interpolate()  (DONE)
             secrets.py      # bind credentials, redaction, 0600 warning  (DONE, tested)
+            smbconf.py      # smb.conf [global] fallback + net getlocalsid  (DONE, tested)
             __init__.py     # load_config() public API  (DONE, tested)
         ldap_client.py      # ldap3 wrapper: Session (paged search, atomic swap), Entry, URI parsing,
                             #   slave->master fallback, STARTTLS/ldaps  (mock-tested, untested vs server)
@@ -192,6 +193,14 @@ Integration test layout (tests/integration/):
   processed backslash escapes; that broke UNC paths and was fixed.)
 - sambaDomaindn = "sambaDomainName=<sambaDomain>,<suffix>" (a property on
   SmbldapConfig); sambaUnixIdPooldn defaults to it.
+- Perl get_parameter: empty/missing sambaDomain, suffix, usersdn, groupsdn,
+  computersdn, idmapdn come from smb.conf [global] (workgroup, ldap suffix,
+  ldap user|group|machine|idmap suffix); empty SID from `net getlocalsid`
+  (Perl died if that failed; we don't). config/smbconf.fill_from_samba runs
+  in load_config BEFORE interpolation; Config.sources records origins for
+  `config show`. Samba ignores case/whitespace in names and eats the
+  indentation of continuation lines. Unit tests: conftest.no_samba (autouse)
+  disables both lookups; test_smbconf.py's `samba` fixture restores them.
 
 - RIDs (algorithmic, when the sambaDomain entry has sambaAlgorithmicRidBase,
   default 1000): user RID = 2*uid + base, group RID = 2*gid + base + 1.
@@ -289,6 +298,6 @@ Integration test layout (tests/integration/):
   (copied to debian/ by make; changelog generated). Verified in containers:
   Rocky 9 + 10, Fedora 45, Debian 12 + 13, Ubuntu 24.04 (build, %check /
   pybuild unit tests, clean install, smoke run).
-  - Further, not yet scheduled: smb.conf fallback for settings (Perl
-    get_parameter / `net getlocalsid`); porting the migration scripts;
+  - ~~smb.conf fallback for settings~~ -- DONE (config/smbconf.py).
+  - Further, not yet scheduled: porting the migration scripts;
     man pages and shell completion.

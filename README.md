@@ -327,8 +327,17 @@ Differences from the Perl parser:
   error, and an unknown name is left as it is (Perl replaced it by the bare
   name). `$name` without braces is not expanded, as before.
 - `sambaUnixIdPooldn` defaults to the `sambaDomainName=<sambaDomain>,<suffix>`
-  entry, as before. Unlike the Perl version, settings are not read from
-  Samba's `smb.conf` as a fallback; put them in `smbldap.conf`.
+  entry, as before.
+- As before, settings that are missing or empty in `smbldap.conf` are taken
+  from the `[global]` section of Samba's `smb.conf`: `sambaDomain`
+  (`workgroup`), `suffix` (`ldap suffix`), `usersdn`, `groupsdn`,
+  `computersdn` and `idmapdn` (`ldap user|group|machine|idmap suffix`), and
+  an empty `SID` from `net getlocalsid`. Unlike Perl, a missing `smb.conf`
+  or a failing `net` is not fatal by itself (only commands that need the
+  value complain), `${suffix}` in `smbldap.conf` sees a `suffix` taken from
+  `smb.conf`, and `smbldap config show` marks the values that came from
+  Samba. `include =` lines in `smb.conf` are not followed (nor were they
+  before).
 - Name-service caches: after every change the affected entries are
   invalidated in SSSD (`sss_cache -u <user>` / `-g <group>`, including old
   and new names on renames and the groups whose membership changed;
