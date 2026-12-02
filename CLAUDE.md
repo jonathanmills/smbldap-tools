@@ -170,7 +170,7 @@ Integration test layout (tests/integration/):
   distro suffix (e.g. ..._debian12_all.deb).
 - Released: 2.0.0rc1 (first release of the Python port, GitHub pre-release);
   2.0.0 (first final release; adds smb.conf fallback, migrate, man pages
-  and completion over rc1).
+  and completion over rc1); 2.1.0 (RFC 2307bis groups, group add -m).
 
 ## Packaging facts (verified; keep)
 
