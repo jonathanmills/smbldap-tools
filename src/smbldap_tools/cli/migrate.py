@@ -47,6 +47,12 @@ def _usage(message: str) -> int:
     return common.EXIT_CONFIG
 
 
+def _config_args(args: argparse.Namespace) -> list[str]:
+    """The global -c/--config option for a nested main() call, so a subcommand
+    spawned here (user add / group add) reads the same smbldap.conf."""
+    return ["-c", args.config] if getattr(args, "config", None) else []
+
+
 def _show(draft: Draft) -> None:
     """Option -v: the entry as an LDIF record."""
     print(ldif.dump([draft.record()]).split(NL + NL, 1)[1], end="")
@@ -237,8 +243,9 @@ def cmd_pwdump_accounts(args: argparse.Namespace) -> int:
                         stats["logged"][kind] += 1
                         continue
                     opts = args.computer_opts if acct.is_computer else args.user_opts
-                    argv = ["user", "add", "-w" if acct.is_computer else "-a",
-                            *shlex.split(opts), acct.login]
+                    argv = _config_args(args) + [
+                        "user", "add", "-w" if acct.is_computer else "-a",
+                        *shlex.split(opts), acct.login]
                     print("smbldap " + shlex.join(argv), file=sys.stderr)
                     if main(argv) != common.EXIT_OK:
                         raise ModelError("could not be created, skipping")
@@ -317,7 +324,7 @@ def cmd_pwdump_groups(args: argparse.Namespace) -> int:
                 pairs = d.resolve_members(members) if d.rfc2307bis else \
                     [(m, None) for m in members]
                 if entry is None:
-                    argv = ["group", "add", g.name]
+                    argv = _config_args(args) + ["group", "add", g.name]
                     if d.rfc2307bis:   # a 2307bis group is created with its members
                         argv[2:2] = ["-m", ",".join(uid for uid, _ in pairs)]
                     if main(argv) != common.EXIT_OK:

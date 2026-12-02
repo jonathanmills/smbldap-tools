@@ -214,8 +214,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         return args.func(args)
-    except KeyboardInterrupt:
-        # Ctrl-C at an interactive prompt: no traceback, shell convention 130
+    except (KeyboardInterrupt, EOFError):
+        # Ctrl-C or Ctrl-D (getpass raises EOFError) at an interactive prompt:
+        # no traceback, shell convention 130
         print(f"\n{PROG}: aborted", file=sys.stderr)
         return EXIT_INTERRUPTED
     except (ConfigError, ConfigParseError) as exc:

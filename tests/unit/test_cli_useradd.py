@@ -91,6 +91,16 @@ def test_trust_account_password_mismatch(ldap, capsys, monkeypatch):
     assert ldap.calls == []
 
 
+def test_trust_account_ctrl_d_aborts_cleanly(ldap, capsys, monkeypatch):
+    def eof(prompt):
+        raise EOFError
+    monkeypatch.setattr(write.getpass, "getpass", eof)
+    rc, _, err = _run(capsys, "user", "add", "-i", "otherdom")
+    assert rc == 130 and "aborted" in err.lower() and "traceback" not in err.lower()
+    assert _user(ldap, "otherdom$") is None
+    assert ldap.calls == []
+
+
 def test_ou_prompt(ldap, capsys, monkeypatch):
     prompts = []
     monkeypatch.setattr("builtins.input", lambda prompt: prompts.append(prompt) or "y")

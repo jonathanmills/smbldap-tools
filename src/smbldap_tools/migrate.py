@@ -153,6 +153,8 @@ def _set_password(draft: Draft, pwd: str) -> None:
 def apply_passwd(draft: Draft, user: str, pwd: str, uid: str, gid: str, gecos: str,
                  home: str, shell: str) -> None:
     """posixAccount + inetOrgPerson attributes from a passwd line (Perl migrate_user)."""
+    if not user:
+        raise ValueError("passwd line with an empty user name")
     draft.add_class("posixAccount")
     draft.add_class("inetOrgPerson")
     draft.set("uid", user)
@@ -172,6 +174,8 @@ SHADOW_ATTRS = ("shadowLastChange", "shadowMin", "shadowMax", "shadowWarning",
 
 def apply_shadow(draft: Draft, user: str, pwd: str, *values: str) -> None:
     """shadowAccount attributes from a shadow line (Perl migrate_shadow_user)."""
+    if not user:
+        raise ValueError("shadow line with an empty user name")
     if not draft.get("objectClass"):
         draft.add_class("account")   # a new entry needs a structural class
     draft.add_class("shadowAccount")

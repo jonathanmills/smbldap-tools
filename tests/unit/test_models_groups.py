@@ -120,6 +120,14 @@ def test_modify_missing_group(d):
         d.modify_group("nogroup", gid=5)
 
 
+def test_modify_group_non_numeric_gid():
+    sess = make_session()
+    sess.add(f"cn=bad,{GROUPS}", {"objectClass": ["posixGroup"], "cn": "bad",
+                                  "gidNumber": "soon"})
+    with pytest.raises(ModelError, match="non-numeric gidNumber"):
+        Directory(sess, CONFIG).modify_group("bad", gid=5)
+
+
 def test_modify_gid(d):
     d.modify_group("staff", gid=1500)
     assert d.group("staff").get("gidNumber") == "1500"
