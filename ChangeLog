@@ -1,4 +1,20 @@
 2026-12-01 <smbldap-tools Python port>
+	* New tag 2.0.0: first final release of the Python 3 rewrite
+	  (upgrades over 2.0.0~rc1)
+	* Settings left empty in smbldap.conf are taken from smb.conf
+	  [global] again (sambaDomain, suffix, usersdn, groupsdn,
+	  computersdn, idmapdn) and an empty SID from `net getlocalsid`, as
+	  the Perl tools did; `config show` marks them
+	* New `smbldap migrate unix-accounts|unix-groups|pwdump-accounts|
+	  pwdump-groups` (and smbldap-migrate-* aliases): ports of the Perl
+	  migration scripts, with fixes (see README.md)
+	* Man pages (smbldap(8), one per subcommand, legacy names as
+	  aliases) and bash completion, generated from the CLI and installed
+	  by the packages
+	* Tests: CRYPT tests skip where libcrypt is missing (macOS);
+	  `make test-integration-in-container` runs them on Linux
+
+2026-12-01 <smbldap-tools Python port>
 	* New tag 2.0.0rc1: first release of the Python 3 rewrite (release
 	  candidate; packages are versioned 2.0.0~rc1)
 	* Rewrite in Python 3.10+ (ldap3, cryptography); the Perl scripts,
