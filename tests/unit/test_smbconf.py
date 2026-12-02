@@ -47,7 +47,7 @@ def fake_net(tmp_path, output, status=0):
     return bindir
 
 
-def setup(tmp_path, monkeypatch, lines, smb=SMB_CONF, net_output=f"SID for domain PDC is: {SID}"):
+def make_conf(tmp_path, monkeypatch, lines, smb=SMB_CONF, net_output=f"SID for domain PDC is: {SID}"):
     conf = tmp_path / "smbldap.conf"
     conf.write_text(NL.join(lines) + NL)
     bind = tmp_path / "smbldap_bind.conf"
@@ -104,7 +104,7 @@ def test_local_sid_failures(tmp_path, samba):
 # ------------------------------------------------------------- load_config
 
 def test_empty_keys_come_from_samba(tmp_path, monkeypatch, samba):
-    setup(tmp_path, monkeypatch, ['suffix=""', 'SID=""', 'usersdn="ou=People,${suffix}"'])
+    make_conf(tmp_path, monkeypatch, ['suffix=""', 'SID=""', 'usersdn="ou=People,${suffix}"'])
     cfg = load_config()
     v = cfg.values
     assert v.suffix == "dc=example,dc=com"
@@ -122,7 +122,7 @@ def test_empty_keys_come_from_samba(tmp_path, monkeypatch, samba):
 
 
 def test_smbldap_conf_values_win(tmp_path, monkeypatch, samba):
-    setup(tmp_path, monkeypatch, ['suffix="dc=other,dc=org"', 'sambaDomain="OTHER"',
+    make_conf(tmp_path, monkeypatch, ['suffix="dc=other,dc=org"', 'sambaDomain="OTHER"',
                                   f'SID="{SID[:-1]}4"'])
     cfg = load_config()
     assert cfg.values.suffix == "dc=other,dc=org"
@@ -133,19 +133,19 @@ def test_smbldap_conf_values_win(tmp_path, monkeypatch, samba):
 
 
 def test_no_smb_conf_and_no_net(tmp_path, monkeypatch, samba):
-    setup(tmp_path, monkeypatch, ['suffix="dc=example,dc=com"'], smb=None, net_output="")
+    make_conf(tmp_path, monkeypatch, ['suffix="dc=example,dc=com"'], smb=None, net_output="")
     cfg = load_config()
     assert cfg.values.sambaDomain == "" and cfg.values.SID == "" and cfg.sources == {}
 
 
 def test_missing_suffix_names_both_files(tmp_path, monkeypatch, samba):
-    setup(tmp_path, monkeypatch, ['sambaDomain="X"'], smb="[global]" + NL)
+    make_conf(tmp_path, monkeypatch, ['sambaDomain="X"'], smb="[global]" + NL)
     with pytest.raises(ConfigError, match="no 'ldap suffix' in .*smb.conf"):
         load_config()
 
 
 def test_config_show_marks_samba_values(tmp_path, monkeypatch, capsys, samba):
-    setup(tmp_path, monkeypatch, ['SID=""'])
+    make_conf(tmp_path, monkeypatch, ['SID=""'])
     assert main(["config", "show"]) == 0
     out = capsys.readouterr().out.splitlines()
     i = out.index('suffix="dc=example,dc=com"')
