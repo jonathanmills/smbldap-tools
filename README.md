@@ -12,9 +12,10 @@ contributors, which is no longer maintained. Existing configuration files
 
 ## Status
 
-**All commands of the Perl tools are implemented. They are tested against
-an in-memory LDAP server, not yet against a real slapd; try them on a test
-directory before using them in production.**
+**All commands of the Perl tools are implemented, including the migration
+scripts. They are tested against an in-memory LDAP server and, in
+integration tests, against OpenLDAP 2.6 with the Samba schema. As with any
+tool that writes to your directory, try it on a test directory first.**
 
 | Area | State |
 |---|---|
@@ -22,10 +23,13 @@ directory before using them in production.**
 | `smbldap config validate`, `smbldap config show` | done |
 | NT/LM password hashes, SID/RID calculation | done (library only) |
 | uid/gid/RID allocation (`sambaUnixIdPool`, `sambaNextRid`) | done (library only) |
-| LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done, not yet tested against a real server |
+| LDAP connection (master/slave with fallback, STARTTLS, ldaps) | done; plain LDAP and STARTTLS tested against OpenLDAP, ldaps not yet |
 | `user show`, `user list`, `group show`, `group list` | done |
 | `group add`, `group del`, `group mod` | done |
 | `user add`, `user del`, `user mod`, `user info`, `passwd`, `populate` | done |
+| `migrate` (passwd/shadow/group files, pwdump, `net group` dumps) | done |
+| Settings from `smb.conf` / `net getlocalsid` when `smbldap.conf` leaves them empty | done |
+| Man pages, bash completion | done |
 
 ## Installation
 

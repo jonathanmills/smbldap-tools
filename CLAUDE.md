@@ -161,7 +161,9 @@ Integration test layout (tests/integration/):
   (prerelease for rc) with the tarball, SRPMs, RPMs and DEBs attached.
   Debian/Ubuntu .debs share one file name, so release assets get a
   distro suffix (e.g. ..._debian12_all.deb).
-- Released: 2.0.0rc1 (first release of the Python port, GitHub pre-release).
+- Released: 2.0.0rc1 (first release of the Python port, GitHub pre-release);
+  2.0.0 (first final release; adds smb.conf fallback, migrate, man pages
+  and completion over rc1).
 
 ## Packaging facts (verified; keep)
 
