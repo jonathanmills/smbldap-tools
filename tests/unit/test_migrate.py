@@ -153,8 +153,7 @@ def test_groups(ldap, tmp_path, capsys):
     assert devs.get("userPassword") is None
     assert group(ldap, "staff").values("memberUid") == ("alice", "bob")   # kept
     assert group(ldap, "empty") is not None
-    assert invalidated(ldap) == [(["alice", "bob", "carol", "dave"],
-                                  ["devs", "empty", "staff"], False)]
+    assert invalidated(ldap) == [(["carol", "dave"], ["devs", "empty", "staff"], False)]
 
 
 def test_groups_samba_mapping(ldap, tmp_path, capsys):

@@ -46,6 +46,9 @@ RC_ATTRIBUTE_OR_VALUE_EXISTS = 20
 
 PAGE_SIZE = 500
 
+#: LDAP_SERVER_PERMISSIVE_MODIFY_OID (OpenLDAP, Active Directory)
+PERMISSIVE_MODIFY_OID = "1.2.840.113556.1.4.1413"
+
 _MODIFY_OPS = {"add": MODIFY_ADD, "delete": MODIFY_DELETE, "replace": MODIFY_REPLACE}
 
 #: One attribute change: (operation, attribute, values); operation is
@@ -136,7 +139,9 @@ class Session:
         detail = r.get("description") or "error"
         if r.get("message"):
             detail += f" ({r['message']})"
-        return LdapError(f"{what}: {detail}")
+        exc = LdapError(f"{what}: {detail}")
+        exc.result = r.get("result")   # LDAP result code, e.g. RC_NO_SUCH_ATTRIBUTE
+        return exc
 
     def search(self, base: str, filter: str, scope: str | None = None,
                attrs: list[str] | None = None, missing_ok: bool = False) -> list[Entry]:
@@ -199,14 +204,18 @@ class Session:
         if not self.conn.delete(dn):
             raise self._fail(f"delete {dn}")
 
-    def modify(self, dn: str, changes: list[Change]) -> None:
-        """Apply all changes in one (atomic) modify operation."""
+    def modify(self, dn: str, changes: list[Change], permissive: bool = False) -> None:
+        """Apply all changes in one (atomic) modify operation. permissive
+        sends the (non-critical) permissive-modify control: adding a value
+        that exists is then not an error (OpenLDAP still rejects deleting
+        a value that is not there)."""
         if not changes:
             return
         spec: dict[str, list] = {}
         for op, attr, values in changes:
             spec.setdefault(attr, []).append((_MODIFY_OPS[op], list(values)))
-        if not self.conn.modify(dn, spec):
+        controls = [(PERMISSIVE_MODIFY_OID, False, None)] if permissive else None
+        if not self.conn.modify(dn, spec, controls=controls):
             raise self._fail(f"modify {dn}")
 
     def password_exop(self, dn: str, new: str, old: str | None = None) -> None:

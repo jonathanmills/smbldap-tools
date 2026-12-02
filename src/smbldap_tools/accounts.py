@@ -413,10 +413,9 @@ def add_user(d: Directory, o: UserAddOptions,
         if entry.dn in done:
             continue
         done.add(entry.dn)
-        if name in entry.values("memberUid"):
+        if not d.update_group_members(entry.dn, add=[(name, dn)]):
             log.warning("user %s is already a member of %s", name, entry.get("cn"))
             continue
-        d.session.modify(entry.dn, [("add", "memberUid", [name])])
         result.groups.append(entry.get("cn") or entry.dn)
     return result
 

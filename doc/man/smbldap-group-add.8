@@ -3,7 +3,7 @@
 .SH NAME
 smbldap\-group\-add \- create a group
 .SH SYNOPSIS
-\fBsmbldap\fR \fBgroup\fR \fBadd\fR [\fB\-a\fR] [\fB\-r\fR \fIRID\fR] [\fB\-s\fR \fISID\fR] [\fB\-t\fR \fIGROUP_TYPE\fR] [\fB\-b\fR] [\fB\-g\fR \fIGID\fR] [\fB\-o\fR] [\fB\-p\fR] \fIGROUP\fR
+\fBsmbldap\fR \fBgroup\fR \fBadd\fR [\fB\-a\fR] [\fB\-r\fR \fIRID\fR] [\fB\-s\fR \fISID\fR] [\fB\-t\fR \fIGROUP_TYPE\fR] [\fB\-b\fR] [\fB\-g\fR \fIGID\fR] [\fB\-o\fR] [\fB\-p\fR] [\fB\-m\fR \fIUSERS\fR] \fIGROUP\fR
 .PP
 or, with the legacy command name:
 .PP
@@ -39,6 +39,9 @@ allow a gid that is already in use
 .TP
 \fB\-p\fR
 print the new group's gid on stdout
+.TP
+\fB\-m\fR \fIUSERS\fR
+initial members (comma-separated; required with groupSchema="rfc2307bis")
 .TP
 \fB\-h\fR, \fB\-?\fR, \fB\-\-help\fR
 Show the help and exit.

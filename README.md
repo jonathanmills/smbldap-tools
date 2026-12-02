@@ -30,6 +30,7 @@ tool that writes to your directory, try it on a test directory first.**
 | `migrate` (passwd/shadow/group files, pwdump, `net group` dumps) | done |
 | Settings from `smb.conf` / `net getlocalsid` when `smbldap.conf` leaves them empty | done |
 | Man pages, bash completion | done |
+| RFC 2307bis groups (`groupOfNames` + member DNs; memberOf/refint overlays) | done (`groupSchema="rfc2307bis"`) |
 
 ## Installation
 
@@ -395,6 +396,21 @@ Differences from the Perl parser:
 - With `verify="require"`, connect to the server by a DNS name that is in
   its certificate: the LDAP library (ldap3) does not match IP addresses
   against a certificate's IP subjectAltName entries.
+- RFC 2307bis directories (new; the Perl tools only knew RFC 2307): with
+  `groupSchema="rfc2307bis"` groups are created as `groupOfNames` +
+  `posixGroup` and membership is kept as `member` DNs everywhere (`group
+  add -m`, `group mod -m/-x`, `user add -G`, `user mod -G/-r/--ou`, `user
+  del`, `populate`, `migrate`). `memberUid` is only written too with
+  `groupMemberUid="1"`, but always removed together with the member.
+  `memberOf` is never written (the memberOf overlay computes it), and group
+  updates are safe when the refint overlay has already rewritten member
+  DNs. Groups cannot be empty (OpenLDAP's `groupOfNames` requires a
+  member): `group add` needs `-m`, and removing a group's last member
+  (including by `user del` or `user mod -G`) is refused before anything is
+  changed. `populate` gives every well-known group an initial member (the
+  guest account for Domain Guests, the administrator for the others) and
+  prints them. Users that exist only in `/etc/passwd` cannot be members.
+- `group add -m USERS` (new): initial members, in either schema.
 - Old-style server settings still work: a bare host name in
   `masterLDAP`/`slaveLDAP` with `masterPort`/`slavePort`, and `ldapSSL="1"`
   for ldaps. If the slave server cannot be reached, the master is used, as
@@ -428,7 +444,9 @@ against it and removes the container again. The tests run the real
 commands and check what only a real server can: schema validity of every
 entry written, password hashes (by binding with them), ACLs for the
 self-service commands, STARTTLS with certificate verification, and atomic
-counter updates under concurrency.
+counter updates under concurrency. The suite runs twice: against an RFC
+2307 server, and against an RFC 2307bis one (posixGroup auxiliary, the
+memberof and refint overlays loaded); `GROUP_SCHEMAS=rfc2307bis` picks one.
 
 On macOS there is no libcrypt, so the CRYPT password tests are skipped
 there (in the unit tests too). To run them all, use

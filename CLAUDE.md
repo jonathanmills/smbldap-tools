@@ -120,7 +120,8 @@ broken files. RULES for all future code in this project:
     make test-integration     # slapd in a podman/docker container
     make test-integration-in-container   # pytest in a Linux container too (macOS)
 
-Current status: **421 unit tests passed**; **27 integration tests passed**
+Current status: **440 unit tests passed**; integration: **27 (RFC 2307) +
+33 (RFC 2307bis) passed**
 against OpenLDAP 2.6 (both a local slapd and the container via
 `make test-integration`, run with podman inside the cloud sandbox and on a
 Mac). macOS has no libcrypt: there the CRYPT tests skip themselves
@@ -149,6 +150,12 @@ Integration test layout (tests/integration/):
   "netavark", and builds need BUILDAH_ISOLATION=chroot.
 - Findings so far: ldap3 cannot verify certificates by IP SAN (use a DNS
   name with verify=require); everything else matched the mock-based tests.
+- make test-integration[-in-container] runs once per GROUP_SCHEMAS
+  (rfc2307, rfc2307bis). run-slapd.sh LDAP_GROUP_SCHEMA=rfc2307bis makes
+  posixGroup AUXILIARY (sed over nis.schema) and loads memberof + refint;
+  tests read TEST_LDAP_GROUP_SCHEMA (slapd_helpers.BIS); 2307bis-only tests
+  live in test_slapd_rfc2307bis.py. Assert membership schema-neutrally
+  with Directory.member_names().
 
 ## Releases
 
@@ -289,6 +296,19 @@ Integration test layout (tests/integration/):
 - Test helpers must not be named setup()/teardown() at module level:
   pytest 7 (EL9/10, Debian 12, Ubuntu 24.04) runs them as nose-style hooks.
 - Legacy names live in cli.shims.LEGACY_NAMES (used by docs/completion).
+- RFC 2307bis (groupSchema="rfc2307bis", groupMemberUid="0"|"1"): ALL
+  membership goes through models.Directory (member_filter,
+  groups_with_member, member_names, is_member, member_changes,
+  update_group_members, resolve_members). Never write memberUid/member
+  directly elsewhere. member_changes refuses to empty a groupOfNames
+  group (user decision: no placeholder members). update_group_members
+  re-reads the group and retries on rc 16/20 (refint may have changed it);
+  OpenLDAP's permissive-modify control only forgives adds, not deletes of
+  missing values. user mod plans group_ops ("add"/"remove"/"move") and
+  computes values at write time (new DN only exists after move/rename).
+  Verified on slapd 2.6: refint rewrites member DNs on rename/move and
+  removes them on delete, but silently leaves a group's LAST member DN
+  dangling -- hence the pre-check in delete_user.
 - Every subcommand accepts -?/--help; -h too unless the command uses -h
   itself (user show -h = human-readable, as in smbldap-usershow).
 - Output deviations from Perl are listed in README.md; keep that list current.

@@ -121,11 +121,13 @@ class UserModPlan:
     missing_ous: list[tuple[str, str]] = field(default_factory=list)  # (dn, ou)
     new_parent: str | None = None
     new_name: str | None = None
-    group_changes: dict[str, list[Change]] = field(default_factory=dict)  # group dn -> changes
+    #: group dn -> "add" | "remove" | "move" (the account's name or DN changes);
+    #: the member values are computed when writing, from a fresh read
+    group_ops: dict[str, str] = field(default_factory=dict)
 
     @property
     def empty(self) -> bool:
-        return not (self.changes or self.new_parent or self.new_name or self.group_changes)
+        return not (self.changes or self.new_parent or self.new_name or self.group_ops)
 
 
 def _parse_z(values: list[str], entry: Entry, current: dict[str, list[str]]) -> None:
@@ -394,9 +396,8 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
 
     # ---- groups
     final_name = plan.new_name or name
-    member_of = {g.dn: g for g in d.session.search(
-        d._require("groupsdn"),
-        f"(&(objectClass=posixGroup)(memberUid={escape_filter(name)}))", attrs=["cn"])}
+    dn_changes = bool(plan.new_name or plan.new_parent) and d.rfc2307bis
+    member_of = {g.dn: g for g in d.groups_with_member(name, entry.dn)}
     remove_from: set[str] = set()
     add_to: dict[str, Entry] = {}
     if o.groups is not None:
@@ -420,14 +421,14 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
             add_to = {dn: ge for dn, ge in resolved.items() if dn not in member_of}
             if action != "+":
                 remove_from = {dn for dn in member_of if dn not in resolved}
-    for dn in member_of:
+    for dn, group in member_of.items():
         if dn in remove_from:
-            plan.group_changes[dn] = [("delete", "memberUid", [name])]
-        elif final_name != name:
-            plan.group_changes[dn] = [("delete", "memberUid", [name]),
-                                      ("add", "memberUid", [final_name])]
+            d.member_changes(group, remove=[(name, entry.dn)])  # refuses a last member
+            plan.group_ops[dn] = "remove"
+        elif final_name != name or dn_changes:
+            plan.group_ops[dn] = "move"
     for dn in add_to:
-        plan.group_changes[dn] = [("add", "memberUid", [final_name])]
+        plan.group_ops[dn] = "add"
 
     # ---- assemble the attribute modify
     if classes_to_add:
@@ -464,6 +465,15 @@ def apply_user_mod(d: Directory, plan: UserModPlan,
         dn = d.session.move(dn, plan.new_parent)
     if plan.new_name:
         dn = d.session.rename(dn, f"uid={escape_rdn_value(plan.new_name)}")
-    for group_dn, changes in plan.group_changes.items():
-        d.session.modify(group_dn, changes)
+    old_name = plan.entry.get("uid") or ""
+    old = (old_name, plan.entry.dn)
+    new = (plan.new_name or old_name, dn)
+    for group_dn, op in plan.group_ops.items():
+        if op == "add":
+            d.update_group_members(group_dn, add=[new])
+        elif op == "remove":
+            # both forms: the server's refint may already have renamed it
+            d.update_group_members(group_dn, remove=[old, new])
+        else:
+            d.update_group_members(group_dn, add=[new], remove=[old])
     return dn

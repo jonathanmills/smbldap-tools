@@ -12,6 +12,8 @@
 PYTHON ?= python3
 PACKAGER ?= smbldap-tools build <build@localhost>
 IMAGE ?=
+#: integration tests run once per server group schema
+GROUP_SCHEMAS ?= rfc2307 rfc2307bis
 RUNNER_IMAGE ?= docker.io/library/python:3.12-slim
 
 NAME := smbldap-tools
@@ -56,12 +58,12 @@ test-unit:
 	$(PYTHON) -m pytest -q tests/unit
 
 test-integration:
-	PYTHON=$(PYTHON) sh tests/integration/run-tests.sh -q
+	for s in $(GROUP_SCHEMAS); do LDAP_GROUP_SCHEMA=$$s PYTHON=$(PYTHON) sh tests/integration/run-tests.sh -q || exit 1; done
 
 # The same tests with pytest in a Linux container too (macOS has no libcrypt,
 # so the CRYPT test is skipped by test-integration there).
 test-integration-in-container:
-	RUNNER_IMAGE=$(RUNNER_IMAGE) sh tests/integration/run-tests.sh -q
+	for s in $(GROUP_SCHEMAS); do LDAP_GROUP_SCHEMA=$$s RUNNER_IMAGE=$(RUNNER_IMAGE) sh tests/integration/run-tests.sh -q || exit 1; done
 
 # Man pages and bash completion are generated from the argparse tree and
 # committed; tests/unit/test_docs.py fails when they are out of date.

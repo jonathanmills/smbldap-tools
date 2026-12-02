@@ -14,6 +14,8 @@ Environment:
   TEST_LDAP_URI       e.g. ldap://127.0.0.1:3890
   TEST_LDAP_PASSWORD  rootdn password (default: secret)
   TEST_LDAP_CAFILE    the server certificate, enables the verified-TLS test
+  TEST_LDAP_GROUP_SCHEMA  rfc2307 (default) or rfc2307bis: the server's group
+                      schema, used as groupSchema in the test configuration
 """
 import os
 from pathlib import Path
@@ -34,6 +36,8 @@ DOMAIN_SID = "S-1-5-21-1111111111-2222222222-3333333333"
 URI = os.environ.get("TEST_LDAP_URI", "")
 PASSWORD = os.environ.get("TEST_LDAP_PASSWORD", "secret")
 CAFILE = os.environ.get("TEST_LDAP_CAFILE", "")
+GROUP_SCHEMA = os.environ.get("TEST_LDAP_GROUP_SCHEMA", "rfc2307")
+BIS = GROUP_SCHEMA == "rfc2307bis"
 
 
 def config_lines(uri=None, **extra):
@@ -47,7 +51,7 @@ def config_lines(uri=None, **extra):
         "hash_encrypt": "SSHA", "crypt_salt_format": "$6$%.16s",
         "userHome": "/home/%U", "userSmbHome": BS + BS + "PDC" + BS + "%U",
         "userHomeDrive": "H:", "mailDomain": "example.com", "nscd": "", "sss_cache": "",
-        "defaultMaxPasswordAge": "",
+        "defaultMaxPasswordAge": "", "groupSchema": GROUP_SCHEMA,
     }
     values.update(extra)
     return [f'{k}="{v}"' for k, v in values.items()]

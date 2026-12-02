@@ -19,6 +19,9 @@
 #   LDAP_ADMIN_PASSWORD [secret]  password of cn=Manager,dc=example,dc=com
 #   LDAP_SCHEMA_DIR [/etc/ldap/schema, else /etc/openldap/schema]
 #   SAMBA_SCHEMA [$LDAP_SCHEMA_DIR/samba.schema]
+#   LDAP_GROUP_SCHEMA [rfc2307]  rfc2307bis: posixGroup is AUXILIARY (groups
+#                              are groupOfNames + posixGroup, as in RFC 2307bis)
+#                              and the memberof and refint overlays are loaded
 set -eu
 
 WORK=${1:?usage: run-slapd.sh WORKDIR [--background]}
@@ -31,6 +34,7 @@ if [ -z "${LDAP_SCHEMA_DIR:-}" ]; then
     else LDAP_SCHEMA_DIR=/etc/openldap/schema; fi
 fi
 SAMBA_SCHEMA=${SAMBA_SCHEMA:-$LDAP_SCHEMA_DIR/samba.schema}
+GROUP_SCHEMA=${LDAP_GROUP_SCHEMA:-rfc2307}
 
 for f in core cosine nis inetorgperson misc; do
     [ -f "$LDAP_SCHEMA_DIR/$f.schema" ] || { echo "missing $LDAP_SCHEMA_DIR/$f.schema" >&2; exit 1; }
@@ -55,10 +59,30 @@ done
 
 HASH=$(slappasswd -s "$PASSWORD")
 
+# RFC 2307bis: the NIS schema with posixGroup AUXILIARY (the difference that
+# matters for group entries), plus the overlays of a typical 2307bis master.
+NIS_SCHEMA=$LDAP_SCHEMA_DIR/nis.schema
+OVERLAYS=""
+case "$GROUP_SCHEMA" in
+    rfc2307) ;;
+    rfc2307bis)
+        NIS_SCHEMA=$WORK/rfc2307bis.schema
+        sed "/NAME 'posixGroup'/,/)  *)/ s/STRUCTURAL/AUXILIARY/" "$LDAP_SCHEMA_DIR/nis.schema" > "$NIS_SCHEMA"
+        grep -A2 "NAME 'posixGroup'" "$NIS_SCHEMA" | grep -q AUXILIARY || { echo "could not make posixGroup auxiliary" >&2; exit 1; }
+        [ -n "$MODULES" ] && MODULES="$MODULES
+moduleload memberof
+moduleload refint"
+        OVERLAYS="overlay memberof
+overlay refint
+refint_attributes member"
+        ;;
+    *) echo "LDAP_GROUP_SCHEMA must be rfc2307 or rfc2307bis" >&2; exit 2 ;;
+esac
+
 cat > "$WORK/slapd.conf" <<EOF
 include $LDAP_SCHEMA_DIR/core.schema
 include $LDAP_SCHEMA_DIR/cosine.schema
-include $LDAP_SCHEMA_DIR/nis.schema
+include $NIS_SCHEMA
 include $LDAP_SCHEMA_DIR/inetorgperson.schema
 include $LDAP_SCHEMA_DIR/misc.schema
 include $SAMBA_SCHEMA
@@ -81,6 +105,9 @@ index objectClass eq
 index uid,cn,memberUid,sambaDomainName eq
 index uidNumber,gidNumber eq
 index sambaSID eq
+index member eq
+
+$OVERLAYS
 
 # Self-service as smbldap passwd / user info need it.
 access to attrs=userPassword,sambaNTPassword,sambaLMPassword

@@ -13,6 +13,9 @@
 #   CONTAINER_ENGINE  podman or docker (default: whichever is installed, podman first)
 #   LDAP_TEST_PORT    host port (default: 3890)
 #   PYTHON            interpreter with smbldap-tools and pytest installed (default: python3)
+#   LDAP_GROUP_SCHEMA rfc2307 (default) or rfc2307bis: the server's group schema
+#                     (2307bis: groupOfNames groups, memberof + refint overlays);
+#                     the tests use the matching groupSchema
 #   RUNNER_IMAGE      run pytest in a container of this image (with python3 and
 #                     pip, e.g. docker.io/library/python:3.12-slim) instead of
 #                     with PYTHON on the host; needed on macOS for the CRYPT test
@@ -32,6 +35,7 @@ if [ -z "$ENGINE" ]; then
     fi
 fi
 PORT=${LDAP_TEST_PORT:-3890}
+GROUP_SCHEMA=${LDAP_GROUP_SCHEMA:-rfc2307}
 PYTHON=${PYTHON:-python3}
 IMAGE=localhost/smbldap-tools-test-slapd
 NAME=smbldap-tools-test-slapd-$$
@@ -47,8 +51,9 @@ trap 'exit 130' INT TERM
 echo "== building $IMAGE with $ENGINE"
 "$ENGINE" build -t "$IMAGE" -f tests/integration/Containerfile tests/integration
 
-echo "== starting slapd on 127.0.0.1:$PORT"
-"$ENGINE" run -d --name "$NAME" -p "127.0.0.1:$PORT:389" "$IMAGE" >/dev/null
+echo "== starting slapd ($GROUP_SCHEMA) on 127.0.0.1:$PORT"
+"$ENGINE" run -d --name "$NAME" -p "127.0.0.1:$PORT:389" -e LDAP_GROUP_SCHEMA="$GROUP_SCHEMA" \
+    "$IMAGE" >/dev/null
 
 # The certificate exists once the container's setup has run.
 tries=0
@@ -64,7 +69,8 @@ done
 
 if [ -z "${RUNNER_IMAGE:-}" ]; then
     echo "== running the integration tests"
-    TEST_LDAP_URI="ldap://127.0.0.1:$PORT" TEST_LDAP_CAFILE="$TMP/ca.pem" "$PYTHON" -m pytest tests/integration "$@"
+    TEST_LDAP_URI="ldap://127.0.0.1:$PORT" TEST_LDAP_CAFILE="$TMP/ca.pem" \
+        TEST_LDAP_GROUP_SCHEMA="$GROUP_SCHEMA" "$PYTHON" -m pytest tests/integration "$@"
     exit
 fi
 
@@ -79,5 +85,6 @@ TEST_LDAP_URI=ldap://127.0.0.1:389 TEST_LDAP_CAFILE=/src/ca.pem python3 -m pytes
 COPYFILE_DISABLE=1 tar --no-xattrs --exclude=./.venv --exclude=./build --exclude=./dist --exclude=./.git \
     --exclude='*/__pycache__' --exclude='*.egg-info' --exclude=./.pytest_cache \
     -cf - . -C "$TMP" ca.pem |
-    "$ENGINE" run --rm -i ${CONTAINER_RUN_ARGS:-} --network "container:$NAME" "$RUNNER_IMAGE" \
+    "$ENGINE" run --rm -i ${CONTAINER_RUN_ARGS:-} --network "container:$NAME" \
+        -e TEST_LDAP_GROUP_SCHEMA="$GROUP_SCHEMA" "$RUNNER_IMAGE" \
         sh -c "$INNER" sh "$@"
