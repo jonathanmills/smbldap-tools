@@ -186,7 +186,7 @@ def apply_group(draft: Draft, group: str, pwd: str, gid: str, users: str,
                 d: Directory | None = None) -> list[str]:
     """posixGroup attributes from a group line (Perl migrate_group); the
     members replace the group's members if the line lists any. With
-    groupSchema rfc2307bis (`d`), groupOfNames + member DNs, and an empty
+    ldapSchema rfc2307bis (`d`), groupOfNames + member DNs, and an empty
     group is an error. Returns the member names."""
     bis = d is not None and d.rfc2307bis
     for oc in (d.group_object_classes() if d is not None else ["posixGroup"]):

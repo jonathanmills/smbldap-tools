@@ -68,7 +68,7 @@ def cmd_populate(args: argparse.Namespace) -> int:
             admin_uid=args.admin_uid, guest_uid=args.guest_uid, admin_gid=args.admin_gid,
             first_uid=args.first_uid, first_gid=args.first_gid, first_rid=args.first_rid,
             rid_base=args.rid_base))
-        if v.groupSchema == "rfc2307bis":
+        if v.ldapSchema == "rfc2307bis":
             print("RFC 2307bis groups cannot be empty; initial members:")
             for group, member in initial_members(v, PopulateOptions(
                     admin_name=args.admin_name, guest_name=args.guest_name)):

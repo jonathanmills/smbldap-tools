@@ -30,7 +30,7 @@ tool that writes to your directory, try it on a test directory first.**
 | `migrate` (passwd/shadow/group files, pwdump, `net group` dumps) | done |
 | Settings from `smb.conf` / `net getlocalsid` when `smbldap.conf` leaves them empty | done |
 | Man pages, bash completion | done |
-| RFC 2307bis groups (`groupOfNames` + member DNs; memberOf/refint overlays) | done (`groupSchema="rfc2307bis"`) |
+| RFC 2307bis groups (`groupOfNames` + member DNs; memberOf/refint overlays) | done (`ldapSchema="rfc2307bis"`) |
 
 ## Installation
 
@@ -334,6 +334,19 @@ The configuration format is unchanged from the Perl version; see
 [`examples/smbldap.conf`](examples/smbldap.conf) and
 [`examples/smbldap_bind.conf`](examples/smbldap_bind.conf).
 
+`ldapSchema` selects how the directory stores accounts and groups, named
+like SSSD's `ldap_schema`. There is a complete example configuration for
+each mode (installed under `/usr/share/doc/smbldap-tools/`):
+
+| `ldapSchema` | Groups | Example |
+|---|---|---|
+| `rfc2307` (default) | `posixGroup`, members in `memberUid` | [`examples/smbldap-rfc2307.conf.example`](examples/smbldap-rfc2307.conf.example) |
+| `rfc2307bis` | `groupOfNames` + `posixGroup` (auxiliary), `member` DNs | [`examples/smbldap-rfc2307bis.conf.example`](examples/smbldap-rfc2307bis.conf.example) |
+| `ad` | Active Directory | not implemented yet |
+
+2.1.0 called this key `groupSchema`; that name is still accepted, with a
+warning.
+
 `smbldap.conf` is looked up in this order:
 
 1. the file given with `-c/--config`
@@ -397,7 +410,7 @@ Differences from the Perl parser:
   its certificate: the LDAP library (ldap3) does not match IP addresses
   against a certificate's IP subjectAltName entries.
 - RFC 2307bis directories (new; the Perl tools only knew RFC 2307): with
-  `groupSchema="rfc2307bis"` groups are created as `groupOfNames` +
+  `ldapSchema="rfc2307bis"` groups are created as `groupOfNames` +
   `posixGroup` and membership is kept as `member` DNs everywhere (`group
   add -m`, `group mod -m/-x`, `user add -G`, `user mod -G/-r/--ou`, `user
   del`, `populate`, `migrate`). `memberUid` is only written too with

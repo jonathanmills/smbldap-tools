@@ -326,7 +326,7 @@ class Directory:
 
     # -------------------------------------------------------- membership
     #
-    # groupSchema rfc2307: members are memberUid names on posixGroup entries.
+    # ldapSchema rfc2307: members are memberUid names on posixGroup entries.
     # rfc2307bis: groups are groupOfNames + posixGroup, members are member
     # DNs (plus memberUid if groupMemberUid is on). Removing a member clears
     # both forms; memberOf is never written (the server computes it). Every
@@ -335,7 +335,7 @@ class Directory:
 
     @property
     def rfc2307bis(self) -> bool:
-        return self.cfg.groupSchema == "rfc2307bis"
+        return self.cfg.ldapSchema == "rfc2307bis"
 
     @property
     def writes_member_uid(self) -> bool:

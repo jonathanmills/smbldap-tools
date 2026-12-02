@@ -81,7 +81,7 @@ def add_group_add_args(p: argparse.ArgumentParser) -> None:
                    help="print the new group's gid on stdout")
     p.add_argument("-m", dest="members", metavar="USERS",
                    help="initial members (comma-separated; required with "
-                        'groupSchema="rfc2307bis")')
+                        'ldapSchema="rfc2307bis")')
     p.add_argument("group", help="group name")
 
 

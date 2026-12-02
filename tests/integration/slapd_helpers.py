@@ -15,7 +15,7 @@ Environment:
   TEST_LDAP_PASSWORD  rootdn password (default: secret)
   TEST_LDAP_CAFILE    the server certificate, enables the verified-TLS test
   TEST_LDAP_GROUP_SCHEMA  rfc2307 (default) or rfc2307bis: the server's group
-                      schema, used as groupSchema in the test configuration
+                      schema, used as ldapSchema in the test configuration
 """
 import os
 from pathlib import Path
@@ -51,7 +51,7 @@ def config_lines(uri=None, **extra):
         "hash_encrypt": "SSHA", "crypt_salt_format": "$6$%.16s",
         "userHome": "/home/%U", "userSmbHome": BS + BS + "PDC" + BS + "%U",
         "userHomeDrive": "H:", "mailDomain": "example.com", "nscd": "", "sss_cache": "",
-        "defaultMaxPasswordAge": "", "groupSchema": GROUP_SCHEMA,
+        "defaultMaxPasswordAge": "", "ldapSchema": GROUP_SCHEMA,
     }
     values.update(extra)
     return [f'{k}="{v}"' for k, v in values.items()]

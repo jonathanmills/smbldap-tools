@@ -296,7 +296,14 @@ Integration test layout (tests/integration/):
 - Test helpers must not be named setup()/teardown() at module level:
   pytest 7 (EL9/10, Debian 12, Ubuntu 24.04) runs them as nose-style hooks.
 - Legacy names live in cli.shims.LEGACY_NAMES (used by docs/completion).
-- RFC 2307bis (groupSchema="rfc2307bis", groupMemberUid="0"|"1"): ALL
+- ldapSchema = rfc2307 | rfc2307bis | ad (SSSD's ldap_schema names; was
+  groupSchema in 2.1.0, kept as a LEGACY_RENAMES alias). "ad" is accepted
+  by the parser but raises "not implemented yet" until AD mode exists.
+  examples/smbldap-<mode>.conf.example: one complete smbldap.conf per mode;
+  test_golden.test_schema_mode_examples_load checks each loads as its mode.
+  Plan agreed with the user: build AD mode (after their ad_probe.py report
+  from a real Windows AD), then the ad example, then release 2.2.0.
+- RFC 2307bis (ldapSchema="rfc2307bis", groupMemberUid="0"|"1"): ALL
   membership goes through models.Directory (member_filter,
   groups_with_member, member_names, is_member, member_changes,
   update_group_members, resolve_members). Never write memberUid/member

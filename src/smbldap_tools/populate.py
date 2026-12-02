@@ -58,7 +58,7 @@ def initial_members(cfg, o: "PopulateOptions") -> list[tuple[str, str]]:
     """(group, member) for the well-known groups: in RFC 2307 only Domain
     Admins gets the admin account (as in Perl); in 2307bis every group needs
     a member: the guest account for Domain Guests, the admin for the rest."""
-    if cfg.groupSchema != "rfc2307bis":
+    if cfg.ldapSchema != "rfc2307bis":
         return [("Domain Admins", o.admin_name)]
     return [(name, o.guest_name if gid in BIS_GUEST_GROUPS else o.admin_name)
             for name, gid, _, _, _ in WELL_KNOWN_GROUPS]
@@ -188,7 +188,7 @@ def build_entries(cfg, o: PopulateOptions) -> list[Record]:
         "loginShell": ["/bin/false"],
     })
 
-    bis = cfg.groupSchema == "rfc2307bis"
+    bis = cfg.ldapSchema == "rfc2307bis"
     member_uids = not bis or cfg.groupMemberUid == "1"
     first_member = dict(initial_members(cfg, o))
     for name, gid, rid_or_sid, gtype, description in WELL_KNOWN_GROUPS:

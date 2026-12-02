@@ -1,3 +1,10 @@
+in progress <smbldap-tools Python port>
+	* The group schema key is now ldapSchema (rfc2307, rfc2307bis; ad
+	  planned), named like SSSD's ldap_schema; groupSchema still works
+	* examples/smbldap-rfc2307.conf.example and
+	  smbldap-rfc2307bis.conf.example: a complete configuration per mode,
+	  installed with the documentation
+
 2026-12-01 <smbldap-tools Python port>
 	* New tag 2.1.0
 	* RFC 2307bis support: groupSchema="rfc2307bis" creates groupOfNames +
