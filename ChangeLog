@@ -1,4 +1,5 @@
-in progress <smbldap-tools Python port>
+2026-12-01 <smbldap-tools Python port>
+	* New tag 2.1.0
 	* RFC 2307bis support: groupSchema="rfc2307bis" creates groupOfNames +
 	  posixGroup groups and keeps membership as member DNs in every
 	  command (memberUid too with groupMemberUid="1"); memberOf is left
