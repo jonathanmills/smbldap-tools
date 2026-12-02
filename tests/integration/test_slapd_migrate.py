@@ -5,9 +5,13 @@
 """smbldap migrate ... against a real OpenLDAP server: the server checks
 the schema of the entries the migration builds, and binds check the
 imported crypt hashes."""
-from slapd_helpers import BIS, DOMAIN_SID, SUFFIX, can_bind, directory
+import pytest
+
+from slapd_helpers import AD, BIS, DOMAIN_SID, SUFFIX, can_bind, directory
 from smbldap_tools import samba
 from smbldap_tools.cli import main
+
+pytestmark = pytest.mark.skipif(AD, reason="slapd tests (the AD server has test_ad.py)")
 
 NL = chr(10)
 CR = chr(13)

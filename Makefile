@@ -13,7 +13,7 @@ PYTHON ?= python3
 PACKAGER ?= smbldap-tools build <build@localhost>
 IMAGE ?=
 #: integration tests run once per server group schema
-GROUP_SCHEMAS ?= rfc2307 rfc2307bis
+GROUP_SCHEMAS ?= rfc2307 rfc2307bis ad
 RUNNER_IMAGE ?= docker.io/library/python:3.12-slim
 
 NAME := smbldap-tools

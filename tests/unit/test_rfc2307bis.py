@@ -2,7 +2,7 @@
 # Copyright (C) 2001-2002 IDEALX and contributors.
 # Licensed under GPL-2.0-or-later; see COPYING.
 
-"""groupSchema="rfc2307bis": groupOfNames groups with member DNs, against the
+"""ldapSchema="rfc2307bis": groupOfNames groups with member DNs, against the
 mock directory (whose groups are converted to 2307bis form)."""
 import dataclasses
 
@@ -22,8 +22,8 @@ ALICE = f"uid=alice,{USERS}"
 BOB = f"uid=bob,{USERS}"
 STAFF = f"cn=staff,ou=Groups,{SUFFIX}"
 ADMINS = f"cn=Domain Admins,ou=Groups,{SUFFIX}"
-BIS = dataclasses.replace(CONFIG, groupSchema="rfc2307bis")
-BIS_UID = dataclasses.replace(CONFIG, groupSchema="rfc2307bis", groupMemberUid="1")
+BIS = dataclasses.replace(CONFIG, ldapSchema="rfc2307bis")
+BIS_UID = dataclasses.replace(CONFIG, ldapSchema="rfc2307bis", groupMemberUid="1")
 
 
 def to_2307bis(sess):
@@ -53,8 +53,8 @@ def d():
 
 @pytest.fixture
 def ldap(mock_ldap, conf):
-    """CLI against the 2307bis mock directory (groupSchema in smbldap.conf)."""
-    conf.write_text(conf.read_text() + 'groupSchema="rfc2307bis"' + NL)
+    """CLI against the 2307bis mock directory (ldapSchema in smbldap.conf)."""
+    conf.write_text(conf.read_text() + 'ldapSchema="rfc2307bis"' + NL)
     add_mapped_groups(mock_ldap)
     return to_2307bis(mock_ldap)
 
@@ -67,12 +67,19 @@ def run(capsys, *argv):
 
 # ------------------------------------------------------------------ config
 
-def test_config_values():
-    assert SmbldapConfig.from_dict({"suffix": SUFFIX}).groupSchema == "rfc2307"
-    assert SmbldapConfig.from_dict({"suffix": SUFFIX, "groupSchema": "RFC2307bis"}) \
-        .groupSchema == "rfc2307bis"
-    with pytest.raises(ConfigError, match="groupSchema must be"):
-        SmbldapConfig.from_dict({"suffix": SUFFIX, "groupSchema": "ad"})
+def test_config_values(caplog):
+    assert SmbldapConfig.from_dict({"suffix": SUFFIX}).ldapSchema == "rfc2307"
+    assert SmbldapConfig.from_dict({"suffix": SUFFIX, "ldapSchema": "RFC2307bis"}) \
+        .ldapSchema == "rfc2307bis"
+    # the 2.1.0 name still works, with a warning
+    assert SmbldapConfig.from_dict({"suffix": SUFFIX, "groupSchema": "rfc2307bis"}) \
+        .ldapSchema == "rfc2307bis"
+    assert "deprecated config key 'groupSchema', use 'ldapSchema'" in caplog.text
+    with pytest.raises(ConfigError, match="ldapSchema must be rfc2307, rfc2307bis, ad"):
+        SmbldapConfig.from_dict({"suffix": SUFFIX, "ldapSchema": "ipa"})
+    assert SmbldapConfig.from_dict({"suffix": SUFFIX, "ldapSchema": "ad"}).ldapSchema == "ad"
+    with pytest.raises(ConfigError, match="suffix must be the domain DN"):
+        SmbldapConfig.from_dict({"suffix": "o=example", "ldapSchema": "ad"})
     with pytest.raises(ConfigError, match="groupMemberUid must be"):
         SmbldapConfig.from_dict({"suffix": SUFFIX, "groupMemberUid": "yes"})
 
@@ -243,7 +250,7 @@ def test_populate_groups_have_initial_members():
 
 
 def test_populate_prints_initial_members(mock_ldap, conf, capsys):
-    conf.write_text(conf.read_text() + 'groupSchema="rfc2307bis"' + NL)
+    conf.write_text(conf.read_text() + 'ldapSchema="rfc2307bis"' + NL)
     rc, out, _ = run(capsys, "populate", "-e", str(conf.parent / "out.ldif"))
     assert rc == 0
     assert "RFC 2307bis groups cannot be empty; initial members:" in out

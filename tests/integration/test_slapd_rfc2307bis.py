@@ -2,7 +2,7 @@
 # Copyright (C) 2001-2002 IDEALX and contributors.
 # Licensed under GPL-2.0-or-later; see COPYING.
 
-"""groupSchema="rfc2307bis" against slapd with RFC 2307bis groups (posixGroup
+"""ldapSchema="rfc2307bis" against slapd with RFC 2307bis groups (posixGroup
 auxiliary) and the memberof and refint overlays (run-slapd.sh with
 LDAP_GROUP_SCHEMA=rfc2307bis): the server enforces groupOfNames' required
 member, computes memberOf, and rewrites member DNs itself on renames and

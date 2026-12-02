@@ -82,5 +82,23 @@ def test_shipped_examples_load():
     examples = GOLDEN.parent.parent / "examples"
     cfg = SmbldapConfig.from_dict(parse_file(examples / "smbldap.conf"))
     assert cfg.suffix == "dc=example,dc=com"
+    assert cfg.ldapSchema == "rfc2307"
+
+
+def test_schema_mode_examples_load():
+    """examples/smbldap-<mode>.conf.example: one per ldapSchema mode, each a
+    complete smbldap.conf that loads and selects its mode."""
+    examples = GOLDEN.parent.parent / "examples"
+    found = {}
+    for path in sorted(examples.glob("smbldap-*.conf.example")):
+        mode = path.name[len("smbldap-"):-len(".conf.example")]
+        cfg = SmbldapConfig.from_dict(parse_file(path))
+        assert cfg.ldapSchema == mode, path.name
+        assert cfg.suffix.lower() == "dc=example,dc=com" and cfg.usersdn and cfg.groupsdn
+        found[mode] = cfg
+    assert set(found) == {"rfc2307", "rfc2307bis", "ad"}
+    ad = found["ad"]
+    assert ad.sambaUnixIdPooldn.startswith("CN=example,CN=ypservers")
+    assert ad.masterLDAP.startswith("ldaps://")
     bind = parse_file(examples / "smbldap_bind.conf")
     assert bind["masterDN"]

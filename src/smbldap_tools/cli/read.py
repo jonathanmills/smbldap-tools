@@ -18,7 +18,7 @@ import codecs
 import sys
 import time
 
-from ..models import Directory, group_type_name
+from ..models import PROFILES, Directory, group_type_name
 from . import common
 
 NL = chr(10)
@@ -177,7 +177,10 @@ def cmd_user_list(args: argparse.Namespace) -> int:
     d, e = args.d or args.a, args.e or args.a
     lock, gecos = args.l or args.a, args.g or args.a
 
-    attrs = ["uidNumber", "uid"]
+    cfg = common.load(args)
+    login = PROFILES[cfg.values.ldapSchema].login_attr
+    ad = cfg.values.ldapSchema == "ad"
+    attrs = ["uidNumber", login]
     banner = "uid  |username             "
     if d:
         banner += "|sambaPwdLastSet        |shadowLastChange  "
@@ -189,19 +192,18 @@ def cmd_user_list(args: argparse.Namespace) -> int:
                   "shadowMax", "shadowMin"]
     if lock:
         banner += "|status UNX|status SMB"
-        attrs += ["userPassword", "sambaAcctFlags"]
+        attrs += ["userAccountControl"] if ad else ["userPassword", "sambaAcctFlags"]
     if gecos:
         banner += "|gecos      |"
         attrs += ["gecos"]
 
-    cfg = common.load(args)
     kind = "machines" if args.m else "users" if args.u else "all"
     with common.connect(cfg) as session:
         entries = Directory(session, cfg.values).users(args.template, kind, attrs)
 
     out = [banner, ""]
     for entry in sorted(entries, key=_numeric_key("uidNumber")):
-        row = f"{entry.get('uidNumber') or '':>4} |{_printable(entry.get('uid') or ''):<20} "
+        row = f"{entry.get('uidNumber') or '':>4} |{_printable(entry.get(login) or ''):<20} "
         if d:
             row += _cell(_local(entry.get("sambaPwdLastSet"), True), 23)
             row += _cell(_days(entry.get("shadowLastChange")), 18)
@@ -211,7 +213,12 @@ def cmd_user_list(args: argparse.Namespace) -> int:
             row += _cell(_days(entry.get("shadowExpire")), 16)
             row += _cell(entry.get("shadowMax"), 10)
             row += _cell(entry.get("shadowMin"), 10)
-        if lock:
+        if lock and ad:
+            control = entry.get("userAccountControl")
+            row += _cell(None if control is None else
+                         "disabled" if int(control) & 2 else "enabled", 10)
+            row += _cell(None, 10)
+        elif lock:
             pw = entry.get("userPassword")
             row += _cell(None if pw is None else "locked" if "!" in pw else "unlocked", 10)
             flags = entry.get("sambaAcctFlags")
@@ -235,7 +242,9 @@ def add_group_list_args(p: argparse.ArgumentParser) -> None:
 
 
 def cmd_group_list(args: argparse.Namespace) -> int:
-    attrs = ["gidNumber", "cn"]
+    cfg = common.load(args)
+    name_attr = PROFILES[cfg.values.ldapSchema].group_name_attr
+    attrs = ["gidNumber", name_attr]
     banner = "gid  |cn                   "
     if args.d:
         banner += "|displayName         "
@@ -248,13 +257,12 @@ def cmd_group_list(args: argparse.Namespace) -> int:
         attrs.append("sambaSID")
     banner += "|"
 
-    cfg = common.load(args)
     with common.connect(cfg) as session:
         entries = Directory(session, cfg.values).groups(args.template, attrs)
 
     out = [banner, ""]
     for entry in sorted(entries, key=_numeric_key("gidNumber")):
-        row = f"{entry.get('gidNumber') or '':>4} |{_printable(entry.get('cn') or ''):<20} "
+        row = f"{entry.get('gidNumber') or '':>4} |{_printable(entry.get(name_attr) or ''):<20} "
         if args.d:
             v = entry.get("displayName")
             row += f"|{_printable(v):<20}" if v is not None else "|-"

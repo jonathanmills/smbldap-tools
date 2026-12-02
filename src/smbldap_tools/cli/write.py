@@ -81,7 +81,7 @@ def add_group_add_args(p: argparse.ArgumentParser) -> None:
                    help="print the new group's gid on stdout")
     p.add_argument("-m", dest="members", metavar="USERS",
                    help="initial members (comma-separated; required with "
-                        'groupSchema="rfc2307bis")')
+                        'ldapSchema="rfc2307bis")')
     p.add_argument("group", help="group name")
 
 
@@ -202,12 +202,13 @@ def cmd_user_del(args: argparse.Namespace) -> int:
         entry = d.user(args.user)
         if entry is None:
             raise ModelError(f"user {args.user} doesn't exist")
-        uid = entry.get("uid") or args.user
+        uid = d.login_name(entry) or args.user
         if want_home:
-            home = entry.get("homeDirectory")
+            home = entry.get(d.profile.home_attr)
             problem = home_removal_problem(home, uid)
             if problem is None:
-                others = [e.get("uid") for e in d.users_with_home(home) if e.dn != entry.dn]
+                others = [d.login_name(e) for e in d.users_with_home(home)
+                          if e.dn != entry.dn]
                 if others:
                     problem = (f"home directory {home} is shared with: "
                                + ", ".join(sorted(o or "?" for o in others)))
@@ -383,6 +384,7 @@ def cmd_user_add(args: argparse.Namespace) -> int:
         except OSError as exc:
             raise ModelError(f"user {name} was created, but creating the home "
                              f"directory {result.home} failed: {exc}") from exc
+    ad = cfg.values.ldapSchema == "ad"
     if args.run_passwd:
         # Perl exec'd smbldap-passwd [-B] [-p] user; same options here.
         from . import main
@@ -392,6 +394,11 @@ def cmd_user_add(args: argparse.Namespace) -> int:
         if args.passwd_stdin:
             argv.append("-p")
         rc = main(argv + [name])
+        if ad and rc == common.EXIT_OK:   # AD: enable once the password is set
+            rc = main((["-c", args.config] if args.config else []) + ["user", "mod", "-J", name])
+    elif ad:
+        print(f"{name} was created disabled (Active Directory needs a password first): "
+              f"smbldap passwd {name}, then smbldap user mod -J {name}", file=sys.stderr)
     return rc
 
 

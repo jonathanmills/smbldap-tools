@@ -53,6 +53,14 @@ def _show(draft: Draft) -> None:
     print()
 
 
+def _not_for_ad(args: argparse.Namespace) -> int | None:
+    """The migrations build RFC 2307 / Samba entries; not for Active Directory."""
+    cfg = common.load(args)
+    if cfg.values.ldapSchema == "ad":
+        return _usage('migrate is not supported with ldapSchema="ad"')
+    return None
+
+
 def _common_unix_args(p: argparse.ArgumentParser, samba_help: str) -> None:
     p.add_argument("-v", dest="verbose", action="store_true",
                    help="print the resulting entries (LDIF) on stdout")
@@ -94,6 +102,8 @@ def _unix_account(d: Directory, kind: str, line: str, shadow: dict[str, str]) ->
 
 
 def cmd_unix_accounts(args: argparse.Namespace) -> int:
+    if (rc := _not_for_ad(args)) is not None:
+        return rc
     if not (args.passwd or args.shadow or args.master):
         return _usage("give a file to import with -P, -S or -M")
     if args.master and (args.passwd or args.shadow):
@@ -136,6 +146,8 @@ def add_unix_groups_args(p: argparse.ArgumentParser) -> None:
 
 
 def cmd_unix_groups(args: argparse.Namespace) -> int:
+    if (rc := _not_for_ad(args)) is not None:
+        return rc
     if not args.group_file:
         return _usage("give a group file to import with -G")
     cfg = common.load(args)
@@ -184,6 +196,8 @@ def add_pwdump_accounts_args(p: argparse.ArgumentParser) -> None:
 
 
 def cmd_pwdump_accounts(args: argparse.Namespace) -> int:
+    if (rc := _not_for_ad(args)) is not None:
+        return rc
     from . import main
     cfg = common.load(args)
     lines = [line for line in _read_inputs(args.files).splitlines() if line.strip()]
@@ -278,6 +292,8 @@ def _display(title: str, name: str, members: list[str]) -> None:
 
 
 def cmd_pwdump_groups(args: argparse.Namespace) -> int:
+    if (rc := _not_for_ad(args)) is not None:
+        return rc
     from . import main
     cfg = common.load(args)
     dumps = parse_group_dumps(_read_inputs(args.files))

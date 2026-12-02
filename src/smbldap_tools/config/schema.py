@@ -19,6 +19,7 @@ DOLLAR = BS + "$"     # regex sequence backslash-$
 LEGACY_RENAMES = {
     "password_hash": "hash_encrypt",
     "password_crypt_salt_format": "crypt_salt_format",
+    "groupSchema": "ldapSchema",   # 2.1.0 name (it was groups only then)
 }
 
 
@@ -54,11 +55,12 @@ DEFAULTS = {
     "slappasswd": "/usr/sbin/slappasswd",
     "nscd": "/usr/sbin/nscd",
     "sss_cache": "/usr/sbin/sss_cache",
-    "groupSchema": "rfc2307",
+    "ldapSchema": "rfc2307",
     "groupMemberUid": "0",
 }
 
-GROUP_SCHEMAS = ("rfc2307", "rfc2307bis")
+#: directory schema modes, named like SSSD's ldap_schema
+LDAP_SCHEMAS = ("rfc2307", "rfc2307bis", "ad")
 
 HASH_SCHEMES = ("CLEARTEXT", "CRYPT", "MD5", "SMD5", "SHA", "SSHA")
 
@@ -143,8 +145,9 @@ class SmbldapConfig:
     sss_cache: str = DEFAULTS["sss_cache"]  # SSSD cache tool; "" disables
     no_banner: str = ""
     # rfc2307: posixGroup + memberUid; rfc2307bis: groupOfNames + posixGroup
-    # with member DNs (and memberUid too if groupMemberUid is on)
-    groupSchema: str = DEFAULTS["groupSchema"]
+    # with member DNs (and memberUid too if groupMemberUid is on); ad: Active
+    # Directory user/group objects (as SSSD's ldap_schema)
+    ldapSchema: str = DEFAULTS["ldapSchema"]
     groupMemberUid: str = DEFAULTS["groupMemberUid"]
 
     @classmethod
@@ -190,10 +193,14 @@ class SmbldapConfig:
             port = getattr(cfg, key)
             if port and not (port.isdigit() and 0 < int(port) < 65536):
                 raise ConfigError(f"{key} must be a TCP port number, got {port!r}")
-        cfg.groupSchema = cfg.groupSchema.lower()
-        if cfg.groupSchema not in GROUP_SCHEMAS:
-            raise ConfigError(f"groupSchema must be {' or '.join(GROUP_SCHEMAS)}, "
-                              f"got {cfg.groupSchema!r}")
+        cfg.ldapSchema = cfg.ldapSchema.lower()
+        if cfg.ldapSchema not in LDAP_SCHEMAS:
+            raise ConfigError(f"ldapSchema must be {', '.join(LDAP_SCHEMAS)}, "
+                              f"got {cfg.ldapSchema!r}")
+        if cfg.ldapSchema == "ad" and not any(
+                p.strip().lower().startswith("dc=") for p in cfg.suffix.split(",")):
+            raise ConfigError('ldapSchema="ad": suffix must be the domain DN '
+                              '(DC=corp,DC=example)')
         if cfg.groupMemberUid not in {"0", "1", ""}:
             raise ConfigError(f"groupMemberUid must be 0 or 1, got {cfg.groupMemberUid!r}")
         if cfg.scope not in {"base", "one", "sub"}:

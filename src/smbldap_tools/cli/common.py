@@ -62,12 +62,22 @@ def connect_anonymous(cfg: Config) -> Session:
     return LdapClient(cfg).connect_anonymous()
 
 
+def encrypted(cfg: Config) -> bool:
+    """Whether connections to the master are encrypted (ldaps or STARTTLS)."""
+    from ..ldap_client import parse_uri
+    scheme = parse_uri(LdapClient(cfg).master_uri)[0]
+    return scheme == "ldaps" or cfg.values.ldapTLS == "1"
+
+
 def own_dn(cfg: Config, user: str) -> str:
     """The DN a normal user binds as: looked up anonymously, as Perl's
     smbldap-userinfo did, so accounts below sub-OUs work; if anonymous
-    search is not allowed (or finds nothing), uid=<user>,<usersdn>."""
+    search is not allowed (or finds nothing), uid=<user>,<usersdn>. In
+    Active Directory (no anonymous search) the implicit UPN user@domain."""
     from ..ldap_client import LdapError
-    from ..models import Directory, ModelError, escape_rdn_value
+    from ..models import Directory, ModelError, ad_domain, escape_rdn_value
+    if cfg.values.ldapSchema == "ad":
+        return f"{user}@{ad_domain(cfg.values)}"
     try:
         with connect_anonymous(cfg) as session:
             entry = Directory(session, cfg.values).user(user)

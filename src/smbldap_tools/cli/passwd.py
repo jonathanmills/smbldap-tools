@@ -52,6 +52,30 @@ def _new_password(from_stdin: bool) -> str:
     return first
 
 
+def _ad_password(new: str) -> bytes:
+    """AD's unicodePwd value: the password in quotes, UTF-16LE."""
+    return ('"' + new + '"').encode("utf-16-le")
+
+
+def _change_ad_password(session, entry, user: str, root: bool, args: argparse.Namespace,
+                        old: str | None) -> int:
+    """Active Directory: unicodePwd (an admin reset replaces it; a user's own
+    change deletes the old value and adds the new one, as AD requires)."""
+    print(f"Changing password for {user}")
+    sys.stdout.flush()
+    new = _new_password(root and args.stdin)
+    if not new:
+        return _fail("the new password must not be empty; nothing was changed")
+    if root:
+        session.modify(entry.dn, [("replace", "unicodePwd", [_ad_password(new)])])
+    else:
+        session.modify(entry.dn, [("delete", "unicodePwd", [_ad_password(old)]),
+                                  ("add", "unicodePwd", [_ad_password(new)])])
+    if args.must_change:
+        session.modify(entry.dn, [("replace", "pwdLastSet", ["0"])])
+    return common.EXIT_OK
+
+
 def cmd_passwd(args: argparse.Namespace) -> int:
     root = common.is_root()
     login = common.current_login()
@@ -63,6 +87,12 @@ def cmd_passwd(args: argparse.Namespace) -> int:
             return _fail("-p (password from stdin) is only for root")
 
     cfg = common.load(args, require_bind=root)
+    ad = cfg.values.ldapSchema == "ad"
+    if ad and (args.samba_only or args.unix_only):
+        return _fail("-s/-u: an Active Directory account has one password")
+    if ad and not common.encrypted(cfg):
+        return _fail("Active Directory only accepts passwords over an encrypted connection: "
+                     'use an ldaps:// server or ldapTLS="1"')
     old = None
     if root:
         session = common.connect(cfg, write=True)
@@ -80,30 +110,35 @@ def cmd_passwd(args: argparse.Namespace) -> int:
         entry = d.user(user)
         if entry is None:
             return _fail(f"user {user} doesn't exist")
-        samba = entry.has_object_class("sambaSamAccount")
-        if args.samba_only and not samba:
-            return _fail(f"user {user} has no Samba account")
-        do_samba = samba and not args.unix_only
-        do_unix = not args.samba_only
-        if do_samba and do_unix:
-            print(f"Changing UNIX and samba passwords for {user}")
-        elif do_samba:
-            print(f"Changing samba password for {user}")
+        if ad:
+            rc = _change_ad_password(session, entry, user, root, args, old)
+            if rc:
+                return rc
         else:
-            print(f"Changing UNIX password for {user}")
-        sys.stdout.flush()
+            samba = entry.has_object_class("sambaSamAccount")
+            if args.samba_only and not samba:
+                return _fail(f"user {user} has no Samba account")
+            do_samba = samba and not args.unix_only
+            do_unix = not args.samba_only
+            if do_samba and do_unix:
+                print(f"Changing UNIX and samba passwords for {user}")
+            elif do_samba:
+                print(f"Changing samba password for {user}")
+            else:
+                print(f"Changing UNIX password for {user}")
+            sys.stdout.flush()
 
-        new = _new_password(root and args.stdin)
-        if not new:
-            return _fail("the new password must not be empty; nothing was changed")
+            new = _new_password(root and args.stdin)
+            if not new:
+                return _fail("the new password must not be empty; nothing was changed")
 
-        plan = password_plan(cfg.values, entry, new, int(time.time()), as_admin=root,
-                             unix=do_unix, samba_pw=do_samba, must_change=args.must_change)
-        if plan.samba_via_smbpasswd:
-            run_smbpasswd(cfg.values.smbpasswd, user if root else None, new, old)
-        if plan.exop:
-            session.password_exop(entry.dn, new, old)
-        session.modify(entry.dn, plan.changes)
+            plan = password_plan(cfg.values, entry, new, int(time.time()), as_admin=root,
+                                 unix=do_unix, samba_pw=do_samba, must_change=args.must_change)
+            if plan.samba_via_smbpasswd:
+                run_smbpasswd(cfg.values.smbpasswd, user if root else None, new, old)
+            if plan.exop:
+                session.password_exop(entry.dn, new, old)
+            session.modify(entry.dn, plan.changes)
     common.invalidate_caches(cfg, Invalidation().add_users(user))
     return common.EXIT_OK
 

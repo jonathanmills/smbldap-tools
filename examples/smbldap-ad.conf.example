@@ -1,0 +1,97 @@
+# smbldap-ad.conf.example: smbldap.conf for Active Directory
+#
+# For Linux hosts whose SSSD reads Unix accounts from AD over plain LDAP
+# (id_provider = ldap, ldap_schema = ad, ldap_id_mapping = False): AD holds
+# the RFC 2307 attributes, smbldap-tools manages them.
+#   users   AD user objects, login = sAMAccountName (also userPrincipalName
+#           <login>@<domain> and uid), uidNumber, gidNumber, loginShell, gecos,
+#           Unix home in unixHomeDirectory (homeDirectory is the Windows home)
+#   groups  AD group objects (global security groups), name = sAMAccountName,
+#           gidNumber, members as member DNs (AD keeps memberOf); groups may
+#           be empty
+# What is different from the LDAP modes:
+#   - passwords are set with unicodePwd, which AD only accepts over an
+#     encrypted connection: use ldaps:// (below) or ldapTLS="1"
+#   - new users are created disabled (AD needs a password first):
+#     smbldap user add -P alice (asks for the password and enables it), or
+#     smbldap passwd alice, then smbldap user mod -J alice
+#   - user mod -I/-J disable/enable the account (userAccountControl), -e sets
+#     accountExpires, -B forces a password change at next logon (pwdLastSet)
+#   - user mod -r changes the login (sAMAccountName); the entry's CN only
+#     follows if it was the login (a full-name CN is kept)
+#   - not available: Samba options (-a, -A..-H, group mapping), shadow and
+#     lock options, computer accounts (-w/-W/-i: computers join the domain),
+#     smbldap migrate; they are refused with exit code 2
+#   - uid/gid numbers come from the IDMU counters msSFU30MaxUidNumber /
+#     msSFU30MaxGidNumber on the NIS domain object (sambaUnixIdPooldn below);
+#     run `smbldap populate` once to create them if they are missing
+#   - a normal user (smbldap passwd / user info) binds as <login>@<domain>
+# SSSD on the clients: ldap_schema = ad
+#
+# Copy to /etc/smbldap-tools/smbldap.conf, adapt the domain and servers, and
+# put the bind account (a DN or user@domain) in smbldap_bind.conf.
+
+##############################################################################
+#
+# Directory
+#
+##############################################################################
+
+# Schema mode, named like SSSD's ldap_schema
+ldapSchema="ad"
+
+# The domain's naming context (the DNS domain example.com)
+suffix="DC=example,DC=com"
+
+# Where accounts and groups are searched and created. Searches include
+# sub-OUs (scope "sub"); CN=Users is AD's default container.
+usersdn="CN=Users,${suffix}"
+groupsdn="CN=Users,${suffix}"
+computersdn="CN=Computers,${suffix}"
+
+# The NIS domain object that holds the uid/gid counters (created with
+# Identity Management for UNIX, or by `samba-tool domain provision
+# --use-rfc2307`; its CN is the NIS domain name, often the NetBIOS domain)
+sambaUnixIdPooldn="CN=example,CN=ypservers,CN=ypServ30,CN=RpcServices,CN=System,${suffix}"
+
+scope="sub"
+
+##############################################################################
+#
+# Server (LDAPS: required for passwords)
+#
+##############################################################################
+
+masterLDAP="ldaps://dc1.example.com/"
+slaveLDAP="ldaps://dc1.example.com/"
+
+# Verify the DC's certificate (none, optional, require) against this CA file
+verify="require"
+cafile="/etc/pki/tls/certs/example-ca.pem"
+
+# Or plain ldap:// URLs with STARTTLS:
+# ldapTLS="1"
+
+##############################################################################
+#
+# New Unix accounts
+#
+##############################################################################
+
+userLoginShell="/bin/bash"
+userHome="/home/%U"
+userHomeDirectoryMode="700"
+userGecos="System User"
+# gidNumber of new users without -g (a group with this gidNumber should exist)
+defaultUserGid="10000"
+skeletonDir="/etc/skel"
+mailDomain="example.com"
+
+##############################################################################
+#
+# Name-service caches on this host (invalidated after changes; "" = off)
+#
+##############################################################################
+
+sss_cache="/usr/sbin/sss_cache"
+nscd="/usr/sbin/nscd"

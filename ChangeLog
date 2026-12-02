@@ -1,4 +1,21 @@
 2026-12-01 <smbldap-tools Python port>
+	* New tag 2.2.0
+	* Active Directory: ldapSchema="ad" manages AD users and groups and
+	  their RFC 2307 attributes for SSSD (ldap_schema = ad): login
+	  sAMAccountName, unixHomeDirectory, global security groups with
+	  member DNs, unicodePwd passwords over LDAPS/STARTTLS, accounts
+	  created disabled until they have a password, user mod -I/-J/-e/-B
+	  on userAccountControl/accountExpires/pwdLastSet, uid/gid from the
+	  IDMU counters (populate creates them); Samba-only options refused
+	* The schema mode key is now ldapSchema (rfc2307, rfc2307bis, ad),
+	  named like SSSD's ldap_schema; groupSchema (2.1.0) still works
+	* examples/smbldap-{rfc2307,rfc2307bis,ad}.conf.example: a complete
+	  configuration per mode, installed with the documentation
+	* tools/ad_probe.py: report how an Active Directory stores POSIX data
+	* LDAP referrals are no longer followed
+	* Integration tests also run against a Samba AD DC
+
+2026-12-01 <smbldap-tools Python port>
 	* New tag 2.1.0
 	* RFC 2307bis support: groupSchema="rfc2307bis" creates groupOfNames +
 	  posixGroup groups and keeps membership as member DNs in every

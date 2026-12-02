@@ -129,7 +129,7 @@ export PYTHONPATH=%{buildroot}%{python3_sitelib}:%{buildroot}%{python3_sitelib}/
 %license bundled-licenses/*
 %{python3_sitelib}/smbldap_tools/_vendor/
 %endif
-%doc README.md ChangeLog CONTRIBUTORS doc/
+%doc README.md ChangeLog CONTRIBUTORS doc/ examples/*.example
 %{_bindir}/smbldap
 %{_bindir}/smbldap-*
 %dir %{_sysconfdir}/smbldap-tools

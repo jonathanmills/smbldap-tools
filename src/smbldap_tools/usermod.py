@@ -21,9 +21,9 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from . import samba
-from .accounts import NAME_RE, WIN_MAGIC, local_uid_exists, split_list
-from .ldap_client import Change, Entry
-from .models import Directory, ModelError, escape_filter, escape_rdn_value
+from .accounts import AD_MAX_LOGIN_LENGTH, NAME_RE, WIN_MAGIC, local_uid_exists, split_list
+from .ldap_client import Change, Entry, split_dn
+from .models import Directory, ModelError, escape_filter, escape_rdn_value, unescape_rdn_value
 from .passwords import acct_flags
 
 log = logging.getLogger(__name__)
@@ -121,6 +121,8 @@ class UserModPlan:
     missing_ous: list[tuple[str, str]] = field(default_factory=list)  # (dn, ou)
     new_parent: str | None = None
     new_name: str | None = None
+    #: rename the entry's RDN with new_name (AD: only if the CN is the login)
+    rename_dn: bool = True
     #: group dn -> "add" | "remove" | "move" (the account's name or DN changes);
     #: the member values are computed when writing, from a fresh read
     group_ops: dict[str, str] = field(default_factory=dict)
@@ -161,6 +163,33 @@ def _parse_z(values: list[str], entry: Entry, current: dict[str, list[str]]) -> 
                 current[key] = plain[key]
 
 
+#: AD userAccountControl bits
+AD_ACCOUNTDISABLE = 0x2
+AD_NORMAL_ACCOUNT = 0x200
+#: seconds between 1601-01-01 (Windows FILETIME epoch) and 1970-01-01
+FILETIME_EPOCH_OFFSET = 11644473600
+
+
+def unix_to_filetime(seconds: int) -> int:
+    """Unix time -> Windows FILETIME (100 ns intervals since 1601), as AD's
+    accountExpires."""
+    return (int(seconds) + FILETIME_EPOCH_OFFSET) * 10_000_000
+
+
+def _ad_checks(d: Directory, o: UserModOptions) -> None:
+    """user mod options that have no meaning for an Active Directory account."""
+    for value, opt in ((o.add_samba, "-a"), (o.shadow_expire, "--shadowExpire"),
+                       (o.samba_expire, "--sambaExpire"), (o.shadow_warning, "--shadowWarning"),
+                       (o.shadow_max, "--shadowMax"), (o.shadow_min, "--shadowMin"),
+                       (o.shadow_inactive, "--shadowInactive"), (o.lock, "-L"),
+                       (o.unlock, "-U"), (o.mail_local, "-O"), (o.mail_to, "-T"),
+                       (o.can_change, "-A"), (o.home_path, "-C"), (o.home_drive, "-D"),
+                       (o.logon_script, "-E"), (o.profile_path, "-F"),
+                       (o.acct_flags, "-H")):
+        if value not in (None, False):
+            d.not_in_ad(f"{opt} (a Samba or shadow attribute; use -e, -I/-J, -B instead)")
+
+
 def plan_user_mod(d: Directory, name: str, o: UserModOptions,
                   now: Callable[[], float] = time.time) -> UserModPlan:
     """Work out and check every change; writes nothing (RID allocation for
@@ -169,8 +198,10 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
     entry = d.user(name)
     if entry is None:
         raise ModelError(f"user {name} doesn't exist")
-    name = entry.get("uid") or name
+    name = d.login_name(entry) or name
     plan = UserModPlan(entry)
+    if d.ad:
+        _ad_checks(d, o)
     new: dict[str, list[str]] = {}       # attribute -> new values ([] = delete)
     names: dict[str, str] = {}           # lower-case -> attribute spelling for output
     machine = name.endswith("$")
@@ -188,7 +219,7 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
         ("-C", o.home_path), ("-D", o.home_drive), ("-E", o.logon_script),
         ("-F", o.profile_path), ("-H", o.acct_flags), ("-I", o.disable or None),
         ("-J", o.enable or None)) if v is not None]
-    if samba_opts and not samba_after:
+    if samba_opts and not samba_after and not d.ad:
         raise ModelError(f"user {name} has no Samba account (add -a); "
                          f"cannot apply {' '.join(samba_opts)}")
 
@@ -231,7 +262,7 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
         put("gecos", [o.gecos])
         put("description", [o.gecos])
     if o.home is not None:
-        put("homeDirectory", [o.home])
+        put(d.profile.home_attr, [o.home])
     if o.given_name is not None:
         put("givenName", [o.given_name])
     if o.surname is not None:
@@ -241,7 +272,9 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
         sn = o.surname or entry.get("sn") or ""
         # a default account has givenName = sn = login: then cn is just the login
         cn = given if (sn == given and given == name) else f"{given} {sn}".strip()
-        if cn:
+        if cn and d.ad:
+            put("displayName", [cn])   # AD: cn is the RDN, it only changes with -r
+        elif cn:
             put("cn", [cn])
             if samba_after:
                 put("displayName", [cn])
@@ -250,8 +283,24 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
         # "cn: Bob" into "cn: B"; keep cn and use it as the display name.
         put("displayName", [entry.get("cn")])
 
+    # ---- Active Directory account control (-I/-J, -B, -e)
+    if d.ad:
+        control = int(entry.get("userAccountControl") or AD_NORMAL_ACCOUNT)
+        if o.disable:
+            control |= AD_ACCOUNTDISABLE
+        if o.enable:
+            control &= ~AD_ACCOUNTDISABLE
+        if str(control) != (entry.get("userAccountControl") or ""):
+            put("userAccountControl", [str(control)])
+        if o.must_change is not None:
+            put("pwdLastSet", ["0" if o.must_change != 0 else "-1"])   # -1: now
+        if o.expire is not None:
+            put("accountExpires", [str(unix_to_filetime(parse_date(o.expire, now())))])
+
     # ---- shadow
     shadow_expire = o.shadow_expire if o.shadow_expire is not None else o.expire
+    if d.ad:
+        shadow_expire = None
     if shadow_expire is not None:
         put("shadowExpire", [str(parse_date(shadow_expire, now()) // 86400)])
     for attr, value in (("shadowWarning", o.shadow_warning), ("shadowMax", o.shadow_max),
@@ -293,6 +342,8 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
     if mail_object and not entry.has_object_class("inetLocalMailRecipient"):
         classes_to_add.append("inetLocalMailRecipient")
     flags = entry.get("sambaAcctFlags")
+    if d.ad:
+        flags = None
     if o.add_samba:
         classes_to_add.append("sambaSamAccount")
         flags = "[UX]"
@@ -311,7 +362,7 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
             log.warning("sambaPrimaryGroupSID not set: the primary group of %s is not "
                         "mapped to a Samba SID", name)
     samba_expire = o.samba_expire
-    if samba_expire is None and o.expire is not None and samba_after:
+    if samba_expire is None and o.expire is not None and samba_after and not d.ad:
         samba_expire = o.expire
     if samba_expire is not None:
         put("sambaKickoffTime", [str(parse_date(samba_expire, now()))])
@@ -319,11 +370,11 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
         put("sambaPwdCanChange", ["0" if o.can_change != 0 else WIN_MAGIC])
     if o.acct_flags is not None:
         flags = o.acct_flags
-    if o.disable:
+    if o.disable and not d.ad:
         flags = acct_flags(flags, add="D")
-    if o.enable:
+    if o.enable and not d.ad:
         flags = acct_flags(flags, remove="D")
-    if o.must_change is not None:
+    if o.must_change is not None and not d.ad:
         if o.must_change != 0:
             flags = acct_flags(flags, remove="X")
             put("sambaPwdLastSet", ["0"])
@@ -369,10 +420,26 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
                     "cn": o.given_name is not None and o.surname is not None}
         explicit["displayname"] = explicit["cn"]
         for attr in ("sn", "givenName", "cn", "displayName"):
+            if attr == "cn" and d.ad:
+                continue   # AD: cn is the RDN; the rename changes it
             key = attr.lower()
             current = new[key][0] if new.get(key) else entry.get(attr)
             if not explicit[key] and current == name:
                 put(attr, [o.new_name])
+        if d.ad:
+            # AD: the CN is often the full name; it follows only if it was the login
+            rdn_attr, rdn_value = split_dn(entry.dn)[0]
+            plan.rename_dn = (rdn_attr.lower() == "cn"
+                              and unescape_rdn_value(rdn_value) == name)
+            if len(o.new_name) > AD_MAX_LOGIN_LENGTH:
+                raise ModelError(f"login name {o.new_name!r} is longer than "
+                                 f"{AD_MAX_LOGIN_LENGTH} characters (sAMAccountName)")
+            put("sAMAccountName", [o.new_name])
+            if entry.get("uid") == name:
+                put("uid", [o.new_name])
+            upn = entry.get("userPrincipalName") or ""
+            if upn.lower() == f"{name}@{d.ad_domain}".lower():
+                put("userPrincipalName", [f"{o.new_name}@{d.ad_domain}"])
 
     if o.ou is not None:
         suffix = d._require("computersdn" if machine else "usersdn")
@@ -396,7 +463,7 @@ def plan_user_mod(d: Directory, name: str, o: UserModOptions,
 
     # ---- groups
     final_name = plan.new_name or name
-    dn_changes = bool(plan.new_name or plan.new_parent) and d.rfc2307bis
+    dn_changes = bool((plan.new_name and plan.rename_dn) or plan.new_parent) and d.member_dns
     member_of = {g.dn: g for g in d.groups_with_member(name, entry.dn)}
     remove_from: set[str] = set()
     add_to: dict[str, Entry] = {}
@@ -463,9 +530,9 @@ def apply_user_mod(d: Directory, plan: UserModPlan,
     d.session.modify(dn, plan.changes)
     if plan.new_parent:
         dn = d.session.move(dn, plan.new_parent)
-    if plan.new_name:
-        dn = d.session.rename(dn, f"uid={escape_rdn_value(plan.new_name)}")
-    old_name = plan.entry.get("uid") or ""
+    if plan.new_name and plan.rename_dn:
+        dn = d.session.rename(dn, d.user_rdn(plan.new_name))
+    old_name = d.login_name(plan.entry)
     old = (old_name, plan.entry.dn)
     new = (plan.new_name or old_name, dn)
     for group_dn, op in plan.group_ops.items():
