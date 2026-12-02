@@ -60,6 +60,15 @@ def _crypt_function():
     return _libcrypt
 
 
+def crypt_available() -> bool:
+    """True if the system has libcrypt (Linux does; macOS does not)."""
+    try:
+        _crypt_function()
+    except PasswordError:
+        return False
+    return True
+
+
 def crypt(password: str, salt: str) -> str:
     result = _crypt_function()(password.encode("utf-8"), salt.encode("utf-8"))
     if not result or result.startswith(b"*"):

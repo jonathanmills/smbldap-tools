@@ -76,7 +76,7 @@ if [ "$KIND" = rpm ]; then INNER=$INNER_RPM; else INNER=$INNER_DEB; fi
 
 echo "== building $KIND packages in $IMAGE with $ENGINE"
 # The source is copied (not built in place) so the host tree stays clean.
-tar --exclude=./.venv --exclude=./build --exclude=./dist --exclude=./.git -cf - . |
+COPYFILE_DISABLE=1 tar --no-xattrs --exclude=./.venv --exclude=./build --exclude=./dist --exclude=./.git -cf - . |
     "$ENGINE" run --rm -i ${CONTAINER_RUN_ARGS:-} -e PACKAGER="$PACKAGER" -v "$OUT:/out" "$IMAGE" \
         sh -c "mkdir -p /build && cd /build && tar -xf - && $INNER"
 echo "== packages in $OUT:"
