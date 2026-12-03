@@ -530,3 +530,13 @@ GPL-2.0-or-later, inherited from the original smbldap-tools; see
 [`COPYING`](COPYING). Original authors and contributors are listed in
 [`CONTRIBUTORS`](CONTRIBUTORS), and the history of the Perl releases is in
 [`ChangeLog`](ChangeLog).
+
+## Support
+
+smbldap-tools 2 is a from-scratch Python 3 rewrite of the unmaintained
+Perl tools, built so existing Samba and LDAP setups can keep their
+configuration and move forward.
+
+If it saves you time or keeps your directory running, you can support
+testing, packaging and maintenance through
+[PayPal](https://paypal.me/JonathanMills1979). Thank you!
